@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.euforia.jine.core.assets.JineAssets
 import com.euforia.jine.core.audio.JineAudioManager
+import com.euforia.jine.core.localization.JineLanguageManager
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.repository.DialogueContentException
 import com.euforia.jine.data.repository.DialogueRepository
@@ -38,26 +39,18 @@ import kotlinx.coroutines.withContext
 internal fun JineApp(
     chat: ChatViewModel,
     audioHost: JineAudioManager.Host? = null,
-    loadDialogue: (Context) -> DialogueDefinition = { DialogueRepository.load(it, JineAssets.Dialogues.STREAM_DEMO) }
+    loadDialogue: (Context) -> DialogueDefinition = { DialogueRepository.load(it, JineAssets.Dialogues.STREAM_DEMO) },
+    loadStickerDialogue: (Context) -> DialogueDefinition = { DialogueRepository.load(it, JineAssets.Dialogues.AME_STICKERS_DEMO) },
+    language: String = JineLanguageManager.DEFAULT_LANGUAGE
 ) {
     val context = LocalContext.current.applicationContext
     val catalogs = rememberStickerCatalogs()
     val chatScreenState = rememberSaveableStateHolder()
     var showAmeDemo by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    val result by produceState<Result<DialogueDefinition>?>(null, context, attempt) {
-        value = null
-        value = withContext(Dispatchers.IO) {
-            try {
-                Result.success(loadDialogue(context))
-            } catch (error: DialogueContentException) {
-                Log.e("JineDialogue", "Could not load the debug dialogue", error)
-                Result.failure(error)
-            }
-        }
-    }
-    val current = result
-    val definition = current?.getOrNull()
+    var streamAttempt by remember { mutableIntStateOf(0) }
+    var stickerAttempt by remember { mutableIntStateOf(0) }
+    val stream by rememberDebugDialogue(context, streamAttempt, loadDialogue)
+    val stickerDialogue by rememberDebugDialogue(context, stickerAttempt, loadStickerDialogue)
 
     if (showAmeDemo) {
         AmeStickerDemo(catalogs, audioHost, onClose = { showAmeDemo = false })
@@ -68,27 +61,19 @@ internal fun JineApp(
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Box(Modifier.weight(1f)) {
             chatScreenState.SaveableStateProvider("real-chat") {
-                ChatScreen(chat, audioHost = audioHost, catalogs = catalogs)
+                ChatScreen(chat, language = language, audioHost = audioHost, catalogs = catalogs)
             }
         }
         Row(Modifier.fillMaxWidth()) {
-            TextButton(
-                onClick = {
-                    if (definition != null) {
-                        chat.requestDialogue(definition)
-                    } else {
-                        attempt++
-                    }
-                },
-                enabled = current != null,
+            DebugDialogueButton(
+                result = stream,
+                readyLabel = "Debug · Demo narrativa",
+                loadingLabel = "Debug · Cargando demo…",
+                retryLabel = "Debug · Error al cargar la demo. Reintentar",
+                onStart = chat::requestDialogue,
+                onRetry = { streamAttempt++ },
                 modifier = Modifier.weight(1f)
-            ) {
-                Text(when {
-                    current == null -> "Debug · Cargando demo…"
-                    definition == null -> "Debug · Error al cargar la demo. Reintentar"
-                    else -> "Debug · Demo narrativa"
-                })
-            }
+            )
             TextButton(
                 onClick = { if (chat.uiState.value.canOpenAmeDemo) showAmeDemo = true },
                 enabled = chatState.canOpenAmeDemo,
@@ -97,6 +82,56 @@ internal fun JineApp(
                 Text("Debug · Stickers de Ame")
             }
         }
+        DebugDialogueButton(
+            result = stickerDialogue,
+            readyLabel = "Debug · Narrativa con stickers",
+            loadingLabel = "Debug · Cargando narrativa con stickers…",
+            retryLabel = "Debug · Error en narrativa con stickers. Reintentar",
+            onStart = chat::requestDialogue,
+            onRetry = { stickerAttempt++ },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun rememberDebugDialogue(
+    context: Context,
+    attempt: Int,
+    load: (Context) -> DialogueDefinition
+) = produceState<Result<DialogueDefinition>?>(null, context, attempt) {
+    value = null
+    value = withContext(Dispatchers.IO) {
+        try {
+            Result.success(load(context))
+        } catch (error: DialogueContentException) {
+            Log.e("JineDialogue", "Could not load the debug dialogue", error)
+            Result.failure(error)
+        }
+    }
+}
+
+@Composable
+private fun DebugDialogueButton(
+    result: Result<DialogueDefinition>?,
+    readyLabel: String,
+    loadingLabel: String,
+    retryLabel: String,
+    onStart: (DialogueDefinition) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val definition = result?.getOrNull()
+    TextButton(
+        onClick = { if (definition != null) onStart(definition) else onRetry() },
+        enabled = result != null,
+        modifier = modifier
+    ) {
+        Text(when {
+            result == null -> loadingLabel
+            definition == null -> retryLabel
+            else -> readyLabel
+        })
     }
 }
 

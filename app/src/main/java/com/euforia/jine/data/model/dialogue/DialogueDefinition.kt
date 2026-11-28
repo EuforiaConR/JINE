@@ -6,6 +6,7 @@ internal data class DialogueOption(val id: String, val textKey: String, val next
 
 internal sealed interface DialogueAction {
     data class SendText(val textKey: String) : DialogueAction
+    data class SendSticker(val stickerId: String) : DialogueAction
     data class Wait(val durationMs: Long) : DialogueAction
 
     sealed interface Terminal : DialogueAction
@@ -49,6 +50,9 @@ internal class DialogueDefinition(
             when (action) {
                 is DialogueAction.SendText -> validate(action.textKey.isNotBlank()) {
                     "Blank text key in node '$nodeId'"
+                }
+                is DialogueAction.SendSticker -> validate(action.stickerId.isNotBlank()) {
+                    "Blank sticker ID in node '$nodeId'"
                 }
                 is DialogueAction.Wait -> validate(action.durationMs >= 0) { "Negative wait in node '$nodeId'" }
                 is DialogueAction.Terminal -> Unit

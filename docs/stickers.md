@@ -15,4 +15,4 @@ JINE mantiene un catálogo por remitente. `stickers/pchan.json` contiene las och
 2. Pulsa **Añadir sticker de Ame** hasta ver los ocho en orden. Usa **English** o **Español** y desplázate para comparar imágenes y descripciones. Cada sticker nuevo usa el fade y la recepción corta del historial.
 3. Pulsa **Volver al chat**. El historial real conserva sus mensajes y su posición de scroll. La música comparte la misma sesión y sigue durante la demo. Al reabrirla, el historial de muestra empieza de nuevo.
 
-La demo vive en `src/debug`. La fase 2.1b incorporará el envío mediante JSON narrativo. La fase 2.1c incorporará las respuestas libres con texto y stickers.
+La demo visual vive en `src/debug`. La fase 2.1b permite enviar stickers de Ame al historial real mediante la acción JSON `sticker`. Puedes probarla con **Debug · Narrativa con stickers**. Las respuestas libres con texto y stickers quedan para la fase 2.1c. [Guía de autoría de diálogos](dialogues.md)

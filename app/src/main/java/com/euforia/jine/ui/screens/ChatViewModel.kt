@@ -3,6 +3,7 @@ package com.euforia.jine.ui.screens
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
@@ -245,11 +246,8 @@ internal class ChatViewModel(
         try {
             DialogueEngine.execute(
                 session.definition,
-                sendText = { textKey ->
-                    val message = newTextMessage(MessageSender.AME, textKey)
-                    val state = _uiState.value
-                    _uiState.value = state.copy(messages = state.messages + message)
-                },
+                sendText = { textKey -> publishNarrativeMessage(MessageContent.Text(textKey)) },
+                sendSticker = { stickerId -> publishNarrativeMessage(MessageContent.Sticker(AME_PACK_ID, stickerId)) },
                 awaitChoice = { options -> awaitDialogueChoice(session, options) }
             )
         } catch (error: IOException) {
@@ -280,10 +278,18 @@ internal class ChatViewModel(
         return answer.choiceId
     }
 
-    private fun newTextMessage(sender: MessageSender, textKey: String) = Message(
+    private fun publishNarrativeMessage(content: MessageContent) {
+        val message = newMessage(MessageSender.AME, content)
+        val state = _uiState.value
+        _uiState.value = state.copy(messages = state.messages + message)
+    }
+
+    private fun newTextMessage(sender: MessageSender, textKey: String) = newMessage(sender, MessageContent.Text(textKey))
+
+    private fun newMessage(sender: MessageSender, content: MessageContent) = Message(
         id = newMessageId(),
         sender = sender,
-        content = MessageContent.Text(textKey),
+        content = content,
         sentAt = now()
     )
 

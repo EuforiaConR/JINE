@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "ame_stickers_demo",
+  "entry": "intro",
+  "nodes": {
+    "intro": [
+      { "type": "text", "key": "dialogue.demo.stickers.intro" },
+      { "type": "wait", "durationMs": 700 },
+      { "type": "sticker", "id": "imajidorishiteru" },
+      { "type": "wait", "durationMs": 700 },
+      { "type": "text", "key": "dialogue.demo.stickers.question" },
+      {
+        "type": "choices",
+        "options": [
+          { "id": "cute", "key": "dialogue.demo.stickers.choice.cute", "next": "cute_reply" },
+          { "id": "funny", "key": "dialogue.demo.stickers.choice.funny", "next": "funny_reply" }
+        ]
+      }
+    ],
+    "cute_reply": [
+      { "type": "sticker", "id": "amechan" },
+      { "type": "wait", "durationMs": 700 },
+      { "type": "text", "key": "dialogue.demo.stickers.reply.cute" },
+      { "type": "jump", "next": "outro" }
+    ],
+    "funny_reply": [
+      { "type": "sticker", "id": "kawaikunai" },
+      { "type": "wait", "durationMs": 700 },
+      { "type": "text", "key": "dialogue.demo.stickers.reply.funny" },
+      { "type": "jump", "next": "outro" }
+    ],
+    "outro": [
+      { "type": "wait", "durationMs": 700 },
+      { "type": "sticker", "id": "kanzennakyuutai" },
+      { "type": "end" }
+    ]
+  }
+}

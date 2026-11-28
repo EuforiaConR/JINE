@@ -581,6 +581,7 @@ class ChatLocalizationTest {
                 }
             }
             val retry = awaitNode("Debug · Error al cargar la demo. Reintentar")
+            awaitNode("Debug · Narrativa con stickers")
             awaitScrollbarAtPanel(CHAT_PANEL_TAG)
             assertEquals(previewIds, chat.messageIds())
             tap(awaitPickerSticker("ok", "De acuerdo"))
@@ -600,33 +601,152 @@ class ChatLocalizationTest {
     }
 
     @Test
-    fun ameDebugDemoShowsAllEightLocalizedStickersAndLeavesTheRealChatIntact() {
-        val scheduler = TestCoroutineScheduler()
-        val factory = controlledChatFactory(scheduler, ChatTimings())
-        val effects = mutableListOf<SoundEffect>()
-        val soundPlayer = object : SoundEffectPlayer {
-            override fun play(effect: SoundEffect, volume: Float): Boolean = effects.add(effect)
-            override fun stopAll() = Unit
-            override fun release() = Unit
-        }
-        var musicStarts = 0
-        val music = object : MusicPlayer {
-            override fun prepare() = Unit
-            override fun play() { musicStarts++ }
-            override fun pause() = Unit
-            override fun setVolume(volume: Float) = Unit
-            override fun release() = Unit
-        }
-        val focus = TestAudioFocus()
+    fun aMissingStickerStoryHasItsOwnRetryAndLeavesTheOtherDemosAvailable() {
+        val factory = controlledChatFactory(TestCoroutineScheduler(), ChatTimings())
+        val attempts = AtomicInteger()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var chat: ChatViewModel
             scenario.onActivity { activity ->
                 chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
-                val audioFactory = viewModelFactory {
-                    initializer { AudioSessionViewModel(JineAudioManager(music, ChatSoundCoordinator(soundPlayer), focus)) }
+                activity.setStaticChatContent {
+                    JineApp(chat, loadStickerDialogue = { appContext ->
+                        if (attempts.incrementAndGet() == 1) {
+                            DialogueRepository.load(appContext, "dialogues/demo/not_packaged.json")
+                        } else {
+                            DialogueRepository.load(appContext, JineAssets.Dialogues.AME_STICKERS_DEMO)
+                        }
+                    })
                 }
-                val audio = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
-                val host = audio.bindHost(activity.lifecycle)
+            }
+            val retry = awaitNode("Debug · Error en narrativa con stickers. Reintentar")
+            awaitNode("Debug · Demo narrativa")
+            awaitNode("Debug · Stickers de Ame")
+            awaitPickerSticker("ok", "De acuerdo")
+            val initial = chat.uiState.value
+            tap(retry)
+            awaitNode("Debug · Narrativa con stickers")
+            assertEquals(2, attempts.get())
+            assertEquals(initial, chat.uiState.value)
+        }
+    }
+
+    @Test
+    fun packagedStickerNarrativeUsesTheRealLocalizedHistoryAndReusesChatAudio() {
+        val scheduler = TestCoroutineScheduler()
+        val factory = controlledChatFactory(scheduler, ChatTimings())
+        val language = mutableStateOf("es")
+        val audio = RecordingChatAudio()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var chat: ChatViewModel
+            fun showChat(activity: ComponentActivity) {
+                chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+                val host = audio.bind(activity)
+                activity.setStaticChatContent {
+                    Box(Modifier.size(width = 360.dp, height = 650.dp)) {
+                        JineApp(chat, audioHost = host, language = language.value)
+                    }
+                }
+            }
+            fun assertEffects(vararg effects: SoundEffect) = scenario.onActivity {
+                assertEquals(effects.toList(), audio.effects)
+            }
+            val receive = SoundEffect.RECEIVE
+            val click = SoundEffect.CLICK
+            val stamp = SoundEffect.SEND_STAMP
+
+            scenario.onActivity(::showChat)
+            val originalChat = chat
+            awaitPickerSticker("ok", "De acuerdo")
+            assertEffects()
+            tap(awaitNode("Debug · Narrativa con stickers"))
+            advanceChat(scenario, scheduler, 0)
+            awaitHiddenPanel()
+            awaitMessage("mira, p-chan!!", "timed-1")
+            assertEffects(receive)
+            advanceChat(scenario, scheduler, 700)
+            val selfie = awaitMessage("Selfie con morritos", "timed-2")
+            val selfieRow = awaitTag("${CHAT_MESSAGE_TAG_PREFIX}timed-2")
+            val image = boundsOf(selfie)
+            val row = boundsOf(selfieRow)
+            assertEquals((40 * context.resources.displayMetrics.density).roundToInt(), image.left - row.left)
+            assertEquals(image.height(), row.height())
+            assertFalse(selfie.isClickable)
+            assertNull(findNodeInTag("${CHAT_MESSAGE_TAG_PREFIX}timed-2") {
+                it.text != null || (it.contentDescription != null && it.contentDescription.toString() != "Selfie con morritos")
+            })
+            assertEffects(receive, receive)
+
+            advanceChat(scenario, scheduler, 700)
+            awaitMessage("qué te parece mi selfie?", "timed-3")
+            awaitScrollbarAtPanel(CHAT_CHOICE_PANEL_TAG)
+            assertNull(findVisibleNode { it.viewIdResourceName == CHAT_PANEL_TAG })
+            assertEffects(receive, receive, receive)
+            val choice = DialogueChoice("funny", "dialogue.demo.stickers.choice.funny")
+            tap(awaitChoice(choice, "¡Qué graciosa!"))
+            awaitHiddenPanel()
+            awaitMessage("¡Qué graciosa!", "timed-4")
+            assertEffects(receive, receive, receive, click, stamp)
+            advanceChat(scenario, scheduler, 650)
+            awaitMessage("Leído", "timed-4")
+            assertEffects(receive, receive, receive, click, stamp)
+            advanceChat(scenario, scheduler, 950)
+            awaitMessage("Qué poco mono", "timed-5")
+            assertEffects(receive, receive, receive, click, stamp, receive)
+
+            scenario.onActivity { language.value = "en" }
+            awaitMessage("So not cute!", "timed-5")
+            awaitMessage("Read", "timed-4")
+            assertEffects(receive, receive, receive, click, stamp, receive)
+            advanceChat(scenario, scheduler, 700)
+            awaitMessage("hahaha, that was on purpose!", "timed-6")
+            advanceChat(scenario, scheduler, 700)
+            awaitPickerSticker("ok", "Okay")
+            awaitHistoryEnd("timed-7")
+            awaitMessage("I'm orb", "timed-7")
+            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
+            assertEquals(listOf("imajidorishiteru", "kawaikunai", "kanzennakyuutai"), chat.uiState.value.messages.mapNotNull {
+                val content = it.content as? MessageContent.Sticker
+                content?.takeIf { it.packId == AME_PACK_ID }?.stickerId
+            })
+
+            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, previewIds.first())
+            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "timed-7")
+            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
+            scenario.onActivity {
+                assertEquals(1, audio.musicPreparations)
+                assertEquals(1, audio.musicStarts)
+                assertEquals(1, audio.focus.requests)
+            }
+
+            val completed = chat.uiState.value
+            scenario.recreate()
+            scenario.onActivity(::showChat)
+            assertSame(originalChat, chat)
+            awaitMessage("I'm orb", "timed-7")
+            assertEquals(completed, chat.uiState.value)
+            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
+            scenario.onActivity {
+                assertEquals(1, audio.musicPreparations)
+                assertEquals(2, audio.musicStarts)
+            }
+            awaitNode("Debug · Demo narrativa")
+            awaitNode("Debug · Stickers de Ame")
+            tap(awaitPickerSticker("ok", "Okay"))
+            awaitMessage("Okay", "timed-8")
+            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive, click, stamp)
+        }
+    }
+
+    @Test
+    fun ameDebugDemoShowsAllEightLocalizedStickersAndLeavesTheRealChatIntact() {
+        val scheduler = TestCoroutineScheduler()
+        val factory = controlledChatFactory(scheduler, ChatTimings())
+        val audio = RecordingChatAudio()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var chat: ChatViewModel
+            scenario.onActivity { activity ->
+                chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+                val host = audio.bind(activity)
                 activity.setStaticChatContent { JineApp(chat, audioHost = host) }
             }
             tap(awaitPickerSticker("ok", "De acuerdo"))
@@ -637,7 +757,7 @@ class ChatLocalizationTest {
             awaitMessage("okeeey", "timed-2")
             val realState = chat.uiState.value
             var effectsBeforeDemo = 0
-            scenario.onActivity { effectsBeforeDemo = effects.size }
+            scenario.onActivity { effectsBeforeDemo = audio.effects.size }
 
             tap(awaitNode("Debug · Stickers de Ame"))
             awaitNode("Que viva el amor")
@@ -679,9 +799,9 @@ class ChatLocalizationTest {
             assertTrue(visibleMessageIds().none { it in demoIds })
             awaitNode("Debug · Demo narrativa")
             scenario.onActivity {
-                assertEquals(List(8) { SoundEffect.RECEIVE }, effects.drop(effectsBeforeDemo))
-                assertEquals(1, musicStarts)
-                assertEquals(1, focus.requests)
+                assertEquals(List(8) { SoundEffect.RECEIVE }, audio.effects.drop(effectsBeforeDemo))
+                assertEquals(1, audio.musicStarts)
+                assertEquals(1, audio.focus.requests)
             }
         }
     }
@@ -1281,6 +1401,34 @@ class ChatLocalizationTest {
         setContent {
             CompositionLocalProvider(LocalChatAnimationSpec provides ChatAnimationSpec.Static, content = content)
         }
+    }
+
+    private class RecordingChatAudio {
+        val effects = mutableListOf<SoundEffect>()
+        val focus = TestAudioFocus()
+        var musicStarts = 0
+            private set
+        var musicPreparations = 0
+            private set
+
+        private val soundPlayer = object : SoundEffectPlayer {
+            override fun play(effect: SoundEffect, volume: Float): Boolean = effects.add(effect)
+            override fun stopAll() = Unit
+            override fun release() = Unit
+        }
+        private val music = object : MusicPlayer {
+            override fun prepare() { musicPreparations++ }
+            override fun play() { musicStarts++ }
+            override fun pause() = Unit
+            override fun setVolume(volume: Float) = Unit
+            override fun release() = Unit
+        }
+        private val factory = viewModelFactory {
+            initializer { AudioSessionViewModel(JineAudioManager(music, ChatSoundCoordinator(soundPlayer), focus)) }
+        }
+
+        fun bind(activity: ComponentActivity): JineAudioManager.Host =
+            ViewModelProvider(activity, factory)[AudioSessionViewModel::class.java].bindHost(activity.lifecycle)
     }
 
     private fun controlledChatFactory(

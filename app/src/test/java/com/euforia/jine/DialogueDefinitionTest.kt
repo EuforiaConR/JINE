@@ -3,6 +3,7 @@ package com.euforia.jine
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueAction.End
 import com.euforia.jine.data.model.dialogue.DialogueAction.Jump
+import com.euforia.jine.data.model.dialogue.DialogueAction.SendSticker
 import com.euforia.jine.data.model.dialogue.DialogueAction.SendText
 import com.euforia.jine.data.model.dialogue.DialogueAction.ShowChoices
 import com.euforia.jine.data.model.dialogue.DialogueAction.Wait
@@ -57,6 +58,17 @@ class DialogueDefinitionTest {
         reject("terminal action") { definition(SendText("only")) }
         reject("terminal action") { definition(End, SendText("too-late")) }
         reject("terminal action") { definition(Jump("end"), End) }
+    }
+
+    @Test
+    fun stickerIsAnOrdinaryActionThatStillRequiresATerminal() {
+        val sticker = SendSticker("valid-in-the-domain")
+        val actions = listOf(sticker, End)
+        val definition = DialogueDefinition("stickers", "intro", mapOf("intro" to DialogueNode(actions)))
+        assertEquals(actions, definition.nodes.getValue("intro").actions)
+        reject("terminal action") { definition(sticker) }
+        reject("terminal action") { definition(End, sticker) }
+        reject("Dialogue 'test': Blank sticker ID in node 'entry'") { definition(SendSticker(" \t "), End) }
     }
 
     @Test

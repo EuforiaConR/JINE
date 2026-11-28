@@ -13,6 +13,7 @@ internal object DialogueEngine {
     suspend fun execute(
         definition: DialogueDefinition,
         sendText: (textKey: String) -> Unit,
+        sendSticker: (stickerId: String) -> Unit,
         awaitChoice: suspend (options: List<DialogueOption>) -> String
     ) {
         val context = currentCoroutineContext()
@@ -22,6 +23,7 @@ internal object DialogueEngine {
                 context.ensureActive()
                 when (action) {
                     is DialogueAction.SendText -> sendText(action.textKey)
+                    is DialogueAction.SendSticker -> sendSticker(action.stickerId)
                     is DialogueAction.Wait -> delay(action.durationMs)
                     is DialogueAction.ShowChoices -> {
                         val choiceId = awaitChoice(action.options)

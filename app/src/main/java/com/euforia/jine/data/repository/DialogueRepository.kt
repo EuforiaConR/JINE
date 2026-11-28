@@ -5,6 +5,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.euforia.jine.core.assets.JineAssetManager
 import com.euforia.jine.core.assets.JineAssets
+import com.euforia.jine.data.model.StickerPack
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.model.dialogue.DialogueNode
@@ -33,9 +34,14 @@ internal object DialogueRepository {
         } catch (error: IOException) {
             throw DialogueContentException(assetPath, "Could not read asset", error)
         }
-        return parse(assetPath, json)
+        return parse(assetPath, json).also { definition ->
+            validateStickerReferences(assetPath, definition) {
+                StickerRepository.load(context, StickerPack.AME).mapTo(mutableSetOf()) { it.id }
+            }
+        }
     }
 
+    /** Parses the structure and graph. [load] also checks external sticker references. */
     fun parse(assetPath: String, json: String): DialogueDefinition {
         checkJsonStrings(assetPath, json)
         return try {
@@ -47,6 +53,32 @@ internal object DialogueRepository {
             throw DialogueContentException(assetPath, "Invalid JSON: ${error.message}", error)
         } catch (error: DialogueValidationException) {
             throw DialogueContentException(assetPath, "Invalid graph: ${error.message}", error)
+        }
+    }
+
+    internal fun validateStickerReferences(
+        assetPath: String,
+        definition: DialogueDefinition,
+        loadAmeStickerIds: () -> Set<String>
+    ) {
+        val ameStickerIds by lazy(LazyThreadSafetyMode.NONE, loadAmeStickerIds)
+        for ((nodeId, node) in definition.nodes) {
+            for ((index, action) in node.actions.withIndex()) {
+                if (action !is DialogueAction.SendSticker) continue
+                val path = "$.nodes.$nodeId[$index].id"
+                val knownIds = try {
+                    ameStickerIds
+                } catch (error: StickerCatalogException) {
+                    throw DialogueContentException(
+                        assetPath,
+                        "$path: Could not validate Ame sticker '${action.stickerId}' against '${StickerPack.AME.catalogPath}'",
+                        error
+                    )
+                }
+                if (action.stickerId !in knownIds) {
+                    throw DialogueContentException(assetPath, "$path: Unknown Ame sticker '${action.stickerId}'")
+                }
+            }
         }
     }
 
@@ -116,6 +148,7 @@ internal object DialogueRepository {
         private fun readAction(path: String): DialogueAction {
             var type: String? = null
             var key: String? = null
+            var stickerId: String? = null
             var duration: Long? = null
             var options: List<DialogueOption>? = null
             var next: String? = null
@@ -123,6 +156,7 @@ internal object DialogueRepository {
                 when (name) {
                     "type" -> type = readString(field)
                     "key" -> key = readString(field)
+                    "id" -> stickerId = readString(field)
                     "durationMs" -> duration = readInteger(field)
                     "options" -> options = readArray(field, ::readOption)
                     "next" -> next = readString(field)
@@ -139,6 +173,10 @@ internal object DialogueRepository {
                 "text" -> {
                     allowOnly("key")
                     DialogueAction.SendText(required("$path.key", key))
+                }
+                "sticker" -> {
+                    allowOnly("id")
+                    DialogueAction.SendSticker(required("$path.id", stickerId))
                 }
                 "wait" -> {
                     allowOnly("durationMs")

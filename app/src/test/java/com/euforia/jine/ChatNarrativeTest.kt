@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueAction.End
+import com.euforia.jine.data.model.dialogue.DialogueAction.Jump
+import com.euforia.jine.data.model.dialogue.DialogueAction.SendSticker
 import com.euforia.jine.data.model.dialogue.DialogueAction.SendText
 import com.euforia.jine.data.model.dialogue.DialogueAction.ShowChoices
 import com.euforia.jine.data.model.dialogue.DialogueAction.Wait
@@ -89,6 +92,87 @@ class ChatNarrativeTest {
         assertEquals(listOf("narrative.start", "narrative.end", "dialogue.demo.reply.ok.01"), chat.textKeys)
         assertEquals(listOf("test-1", "test-2", "test-3", "test-4"), chat.state.messages.drop(3).map { it.id })
         assertEquals(initial, chat.state.messages.take(3))
+    }
+
+    @Test
+    fun mixedNarrativePublishesBothBranchesWithUniqueMessageIdsAndKeepsChoiceTiming() = runTest(dispatcher) {
+        val chat = createChat()
+        val story = stickerDialogue()
+        var previousPromptId = "obsolete"
+        for ((choice, branchSticker) in listOf("cute" to "amechan", "funny" to "kawaikunai")) {
+            val before = chat.state.messages
+            val start = testScheduler.currentTime
+            assertTrue(chat.requestDialogue(story))
+            assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+            runCurrent()
+            assertEquals(MessageContent.Text("intro"), chat.state.messages.last().content)
+            tick(700)
+            assertEquals(MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"), chat.state.messages.last().content)
+            assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+            tick(700)
+
+            val promptId = chat.prompt.promptId
+            assertRejectedWithoutEffects(chat) {
+                assertFalse(chat.chooseDialogueOption(previousPromptId, choice))
+                assertFalse(chat.requestDialogue(story))
+            }
+            assertTrue(chat.chooseDialogueOption(promptId, choice))
+            assertRejectedWithoutEffects(chat) { assertFalse(chat.chooseDialogueOption(promptId, choice)) }
+            assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+            val sent = chat.state.messages.last()
+            tick(649)
+            assertEquals(sent, chat.state.messages.last())
+            tick(1)
+            val read = sent.copy(readAt = start + 2_050)
+            assertEquals(read, chat.state.messages.last())
+            tick(949)
+            assertEquals(read, chat.state.messages.last())
+            tick(1)
+            assertEquals(MessageContent.Sticker(AME_PACK_ID, branchSticker), chat.state.messages.last().content)
+            tick(700)
+            assertEquals(MessageContent.Text("reply.$choice"), chat.state.messages.last().content)
+            tick(699)
+            assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+            tick(1)
+
+            val published = chat.state.messages.drop(before.size)
+            assertEquals(listOf(
+                MessageContent.Text("intro"), MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"),
+                MessageContent.Text("question"), MessageContent.Text("choice.$choice"),
+                MessageContent.Sticker(AME_PACK_ID, branchSticker), MessageContent.Text("reply.$choice"),
+                MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru")
+            ), published.map { it.content })
+            assertEquals(listOf(0L, 700L, 1_400L, 1_400L, 3_000L, 3_700L, 4_400L), published.map { it.sentAt - start })
+            assertEquals(read, published.single { it.sender == MessageSender.PCHAN })
+            assertTrue(published.filter { it.sender == MessageSender.AME }.all { it.readAt == null })
+            assertEquals(chat.state.messages.size, chat.state.messages.map { it.id }.toSet().size)
+            assertEquals(before, chat.state.messages.take(before.size))
+            assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
+            assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
+            previousPromptId = promptId
+        }
+        assertTrue(chat.sendSticker("ok", stickers))
+    }
+
+    @Test
+    fun aReservedNarrativeStickerWaitsForAllFreeReplies() = runTest(dispatcher) {
+        val chat = createChat()
+        assertTrue(chat.sendSticker("love", stickers))
+        tick(300)
+        assertTrue(chat.requestDialogue(linearDialogue(SendSticker("amechan"), End)))
+        tick(1_999)
+        val freeSend = chat.state.messages[3]
+        assertEquals(650L, freeSend.readAt)
+        assertEquals(listOf("dialogue.demo.reply.love.01"), chat.textKeys)
+        assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+        tick(1)
+        val last = chat.state.messages.last()
+        assertEquals(MessageSender.AME, last.sender)
+        assertEquals(MessageContent.Sticker(AME_PACK_ID, "amechan"), last.content)
+        assertEquals(2_300L, last.sentAt)
+        assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02"), chat.textKeys)
+        assertEquals(freeSend, chat.state.messages[3])
+        assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
     }
 
     @Test
@@ -329,6 +413,12 @@ class ChatNarrativeTest {
                 tick(300)
             },
             { chat ->
+                val graph = linearDialogue(SendSticker("amechan"), Wait(700), SendSticker("zzz"), End)
+                assertTrue(chat.requestDialogue(graph))
+                tick(300)
+                assertEquals(MessageContent.Sticker(AME_PACK_ID, "amechan"), chat.state.messages.last().content)
+            },
+            { chat ->
                 assertTrue(chat.requestDialogue(singleChoice()))
                 runCurrent()
             },
@@ -432,6 +522,16 @@ class ChatNarrativeTest {
 
     private fun linearDialogue(vararg actions: DialogueAction) =
         DialogueDefinition("linear", "entry", mapOf("entry" to DialogueNode(actions.toList())))
+
+    private fun stickerDialogue() = DialogueDefinition("mixed", "intro", mapOf(
+        "intro" to DialogueNode(listOf(
+            SendText("intro"), Wait(700), SendSticker("imajidorishiteru"), Wait(700), SendText("question"),
+            ShowChoices(listOf(DialogueOption("cute", "choice.cute", "cute"), DialogueOption("funny", "choice.funny", "funny")))
+        )),
+        "cute" to DialogueNode(listOf(SendSticker("amechan"), Wait(700), SendText("reply.cute"), Jump("outro"))),
+        "funny" to DialogueNode(listOf(SendSticker("kawaikunai"), Wait(700), SendText("reply.funny"), Jump("outro"))),
+        "outro" to DialogueNode(listOf(Wait(700), SendSticker("imajidorishiteru"), End))
+    ))
 
     private fun singleChoice(vararg ending: DialogueAction = arrayOf(End)): DialogueDefinition = DialogueDefinition(
         "single-choice", "entry",

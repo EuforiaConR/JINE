@@ -20,6 +20,7 @@ object JineAssets {
     object Dialogues {
         const val DIALOGUES_DIRECTORY = "dialogues"
         const val STREAM_DEMO = "$DIALOGUES_DIRECTORY/demo/stream.json"
+        const val AME_STICKERS_DEMO = "$DIALOGUES_DIRECTORY/demo/ame_stickers.json"
     }
 
     object Audio {

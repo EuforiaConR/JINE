@@ -150,18 +150,27 @@ class LocalizationAndStickerDataTest {
 
     @Test
     fun narrativeDemoActionsAndChoicesHaveTranslationsInBothAssetCatalogs() {
-        val prefix = "dialogue.demo.narrative.stream."
-        val stream = DialogueRepository.load(context, JineAssets.Dialogues.STREAM_DEMO)
-        val keys = stream.nodes.values.flatMap { node ->
+        assertNarrativeTranslations(JineAssets.Dialogues.STREAM_DEMO, "dialogue.demo.narrative.stream.", 13)
+    }
+
+    @Test
+    fun stickerStoryActionsAndChoicesHaveSixExplicitTranslationsInBothLanguages() {
+        assertNarrativeTranslations(JineAssets.Dialogues.AME_STICKERS_DEMO, "dialogue.demo.stickers.", 6)
+    }
+
+    private fun assertNarrativeTranslations(assetPath: String, prefix: String, expectedCount: Int) {
+        val definition = DialogueRepository.load(context, assetPath)
+        val keys = definition.nodes.values.flatMap { node ->
             node.actions.flatMap { action ->
                 when (action) {
                     is DialogueAction.SendText -> listOf(action.textKey)
                     is DialogueAction.ShowChoices -> action.options.map { it.textKey }
-                    else -> emptyList()
+                    is DialogueAction.SendSticker, is DialogueAction.Wait, is DialogueAction.Jump,
+                    DialogueAction.End -> emptyList()
                 }
             }
         }.toSet()
-        assertEquals(13, keys.size)
+        assertEquals(expectedCount, keys.size)
         for (path in listOf(JineAssets.Languages.SPANISH, JineAssets.Languages.ENGLISH)) {
             val catalog = JSONObject(JineAssetManager.getText(context, path))
             assertEquals(keys, catalog.keys().asSequence().filter { it.startsWith(prefix) }.toSet())
