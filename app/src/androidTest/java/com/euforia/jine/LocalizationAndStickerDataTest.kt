@@ -158,6 +158,29 @@ class LocalizationAndStickerDataTest {
         assertNarrativeTranslations(JineAssets.Dialogues.AME_STICKERS_DEMO, "dialogue.demo.stickers.", 6)
     }
 
+    @Test
+    fun stickerStoryUsesBothCatalogsWithExplicitDescriptionsAndTextures() {
+        val definition = DialogueRepository.load(context, JineAssets.Dialogues.AME_STICKERS_DEMO)
+        val references = definition.nodes.values.flatMap { it.actions.filterIsInstance<DialogueAction.SendSticker>() }
+        val byPack = references.groupBy { it.packId }
+        assertEquals(StickerPack.entries.map { it.id }.toSet(), byPack.keys)
+        assertEquals(listOf("love"), byPack.getValue(StickerPack.PCHAN.id).map { it.stickerId })
+        val descriptions = mapOf(
+            "es" to JSONObject(JineAssetManager.getText(context, JineAssets.Languages.SPANISH)),
+            "en" to JSONObject(JineAssetManager.getText(context, JineAssets.Languages.ENGLISH))
+        )
+        for (pack in StickerPack.entries) {
+            val stickers = StickerRepository.load(context, pack).associateBy { it.id }
+            for (reference in byPack.getValue(pack.id)) {
+                val sticker = stickers.getValue(reference.stickerId)
+                for ((language, localization) in descriptions) {
+                    assertTrue(localization.getString(sticker.descriptionKey).isNotBlank())
+                    assertEquals("${pack.textureDirectory}/$language/${sticker.id}.png", sticker.textures[language])
+                }
+            }
+        }
+    }
+
     private fun assertNarrativeTranslations(assetPath: String, prefix: String, expectedCount: Int) {
         val definition = DialogueRepository.load(context, assetPath)
         val keys = definition.nodes.values.flatMap { node ->

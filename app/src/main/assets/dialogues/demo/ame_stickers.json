@@ -32,6 +32,8 @@
     "outro": [
       { "type": "wait", "durationMs": 700 },
       { "type": "sticker", "id": "kanzennakyuutai" },
+      { "type": "wait", "durationMs": 700 },
+      { "type": "sticker", "packId": "pchan", "id": "love" },
       { "type": "end" }
     ]
   }

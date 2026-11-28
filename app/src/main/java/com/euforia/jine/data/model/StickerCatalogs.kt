@@ -5,8 +5,9 @@ internal class StickerCatalogs(val pchan: List<Sticker>?, val ame: List<Sticker>
     private val pchanById = pchan.orEmpty().associateBy { it.id }
     private val ameById = ame.orEmpty().associateBy { it.id }
 
-    fun resolve(sender: MessageSender, content: MessageContent.Sticker): Sticker? = when (sender) {
-        MessageSender.PCHAN -> if (content.packId == PCHAN_PACK_ID) pchanById[content.stickerId] else null
-        MessageSender.AME -> if (content.packId == AME_PACK_ID) ameById[content.stickerId] else null
+    fun resolve(sender: MessageSender, content: MessageContent.Sticker): Sticker? = when (content.packId) {
+        PCHAN_PACK_ID -> pchanById[content.stickerId]
+        AME_PACK_ID -> if (sender == MessageSender.AME) ameById[content.stickerId] else null
+        else -> null
     }
 }

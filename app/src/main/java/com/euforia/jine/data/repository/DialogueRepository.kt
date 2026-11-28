@@ -5,6 +5,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.euforia.jine.core.assets.JineAssetManager
 import com.euforia.jine.core.assets.JineAssets
+import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.StickerPack
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
@@ -35,8 +36,8 @@ internal object DialogueRepository {
             throw DialogueContentException(assetPath, "Could not read asset", error)
         }
         return parse(assetPath, json).also { definition ->
-            validateStickerReferences(assetPath, definition) {
-                StickerRepository.load(context, StickerPack.AME).mapTo(mutableSetOf()) { it.id }
+            validateStickerReferences(assetPath, definition) { pack ->
+                StickerRepository.load(context, pack).mapTo(mutableSetOf()) { it.id }
             }
         }
     }
@@ -59,24 +60,28 @@ internal object DialogueRepository {
     internal fun validateStickerReferences(
         assetPath: String,
         definition: DialogueDefinition,
-        loadAmeStickerIds: () -> Set<String>
+        loadStickerIds: (StickerPack) -> Set<String>
     ) {
-        val ameStickerIds by lazy(LazyThreadSafetyMode.NONE, loadAmeStickerIds)
+        val idsByPack = mutableMapOf<StickerPack, Set<String>>()
         for ((nodeId, node) in definition.nodes) {
             for ((index, action) in node.actions.withIndex()) {
                 if (action !is DialogueAction.SendSticker) continue
-                val path = "$.nodes.$nodeId[$index].id"
-                val knownIds = try {
-                    ameStickerIds
-                } catch (error: StickerCatalogException) {
-                    throw DialogueContentException(
-                        assetPath,
-                        "$path: Could not validate Ame sticker '${action.stickerId}' against '${StickerPack.AME.catalogPath}'",
-                        error
-                    )
+                val path = "$.nodes.$nodeId[$index]"
+                val pack = StickerPack.fromId(action.packId)
+                    ?: throw DialogueContentException(assetPath, "$path.packId: Unknown sticker pack '${action.packId}'")
+                val knownIds = idsByPack.getOrPut(pack) {
+                    try {
+                        loadStickerIds(pack)
+                    } catch (error: StickerCatalogException) {
+                        throw DialogueContentException(
+                            assetPath,
+                            "$path.id: Could not validate sticker '${action.stickerId}' in pack '${pack.id}' against '${pack.catalogPath}'",
+                            error
+                        )
+                    }
                 }
                 if (action.stickerId !in knownIds) {
-                    throw DialogueContentException(assetPath, "$path: Unknown Ame sticker '${action.stickerId}'")
+                    throw DialogueContentException(assetPath, "$path.id: Unknown sticker '${action.stickerId}' in pack '${pack.id}'")
                 }
             }
         }
@@ -149,6 +154,7 @@ internal object DialogueRepository {
             var type: String? = null
             var key: String? = null
             var stickerId: String? = null
+            var packId: String? = null
             var duration: Long? = null
             var options: List<DialogueOption>? = null
             var next: String? = null
@@ -157,6 +163,7 @@ internal object DialogueRepository {
                     "type" -> type = readString(field)
                     "key" -> key = readString(field)
                     "id" -> stickerId = readString(field)
+                    "packId" -> packId = readString(field)
                     "durationMs" -> duration = readInteger(field)
                     "options" -> options = readArray(field, ::readOption)
                     "next" -> next = readString(field)
@@ -164,8 +171,8 @@ internal object DialogueRepository {
                 }
             }
             val actionType = required("$path.type", type)
-            fun allowOnly(payload: String? = null) {
-                fields.firstOrNull { it != "type" && it != payload }?.let {
+            fun allowOnly(vararg payload: String) {
+                fields.firstOrNull { it != "type" && it !in payload }?.let {
                     fail("$path.$it", "Unexpected field for action '$actionType'")
                 }
             }
@@ -175,8 +182,10 @@ internal object DialogueRepository {
                     DialogueAction.SendText(required("$path.key", key))
                 }
                 "sticker" -> {
-                    allowOnly("id")
-                    DialogueAction.SendSticker(required("$path.id", stickerId))
+                    allowOnly("id", "packId")
+                    val pack = packId ?: AME_PACK_ID
+                    if (StickerPack.fromId(pack) == null) fail("$path.packId", "Unknown sticker pack '$pack'")
+                    DialogueAction.SendSticker(required("$path.id", stickerId), pack)
                 }
                 "wait" -> {
                     allowOnly("durationMs")

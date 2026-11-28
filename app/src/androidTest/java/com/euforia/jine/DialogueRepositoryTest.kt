@@ -3,6 +3,8 @@ package com.euforia.jine
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.euforia.jine.core.assets.JineAssets
+import com.euforia.jine.data.model.AME_PACK_ID
+import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.StickerPack
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueValidationException
@@ -38,7 +40,7 @@ class DialogueRepositoryTest {
         DialogueEngine.execute(
             definition,
             sendText = { error("Unexpected message $it") },
-            sendSticker = { error("Unexpected sticker: $it") },
+            sendSticker = { pack, id -> error("Unexpected sticker: $pack/$id") },
             awaitChoice = { error("Unexpected prompt $it") }
         )
         assertEquals(0L, testScheduler.currentTime)
@@ -89,7 +91,7 @@ class DialogueRepositoryTest {
             DialogueEngine.execute(
                 definition,
                 sendText = { sent.add(it to (testScheduler.currentTime - start)) },
-                sendSticker = { error("Unexpected sticker: $it") },
+                sendSticker = { pack, id -> error("Unexpected sticker: $pack/$id") },
                 awaitChoice = { error("Unexpected prompt") }
             )
             assertEquals(listOf("first" to 0L, "last" to duration), sent)
@@ -192,10 +194,12 @@ class DialogueRepositoryTest {
     @Test
     fun stickerFieldsMayBeReorderedAndIdsArePreservedExactly() {
         val definition = parse(document(
-            """{"id":"amechan","type":"sticker"},{"type":"sticker","id":" unregistered "},$terminal"""
+            """{"id":"amechan","type":"sticker"},{"packId":"ame","type":"sticker","id":" unregistered "},{"type":"sticker","id":"love","packId":"pchan"},$terminal"""
         ))
-        assertEquals(listOf(DialogueAction.SendSticker("amechan"), DialogueAction.SendSticker(" unregistered "),
-            DialogueAction.End), definition.nodes.getValue("intro").actions)
+        assertEquals(listOf(
+            DialogueAction.SendSticker("amechan", AME_PACK_ID), DialogueAction.SendSticker(" unregistered ", AME_PACK_ID),
+            DialogueAction.SendSticker("love", PCHAN_PACK_ID), DialogueAction.End
+        ), definition.nodes.getValue("intro").actions)
     }
 
     @Test
@@ -210,7 +214,7 @@ class DialogueRepositoryTest {
         }
         invalid(document("""{"type":"sticker","id":"amechan","id":"zzz"},$terminal"""), "$path.id", "Duplicate")
         val extras = mapOf(
-            "sender" to "\"ame\"", "packId" to "\"ame\"", "texture" to "\"sprite.png\"", "key" to "\"line\"",
+            "sender" to "\"ame\"", "texture" to "\"sprite.png\"", "key" to "\"line\"",
             "durationMs" to "12", "options" to "[]", "next" to "\"other\""
         )
         for ((field, value) in extras) {
@@ -228,43 +232,91 @@ class DialogueRepositoryTest {
     }
 
     @Test
-    fun stickerReferencesAreCheckedAgainstAmeOnceAndIncludeEveryBranch() {
-        val ameIds = StickerRepository.load(context, StickerPack.AME).map { it.id }.toSet()
-        assertTrue(StickerRepository.load(context, StickerPack.PCHAN).any { it.id == "ok" })
-        fun withSecondBranch(id: String) = parse(document(
+    fun optionalStickerPackIsStrictAndAllowedOnlyForStickerActions() {
+        val path = "$.nodes.intro[0]"
+        for (value in listOf("null", "7", "true", "[]", "{}")) {
+            invalid(document("""{"type":"sticker","id":"love","packId":$value},$terminal"""), "$path.packId", "STRING")
+        }
+        for (value in listOf("", "  ")) {
+            invalid(document("""{"type":"sticker","id":"love","packId":"$value"},$terminal"""), "$path.packId", "non-blank")
+        }
+        for (value in listOf("AME", " pchan", "ame ", "other")) {
+            invalid(document("""{"type":"sticker","id":"love","packId":"$value"},$terminal"""), "$path.packId", "Unknown sticker pack '$value'")
+        }
+        invalid(document("""{"type":"sticker","id":"love","packId":"pchan","packId":"ame"},$terminal"""), "$path.packId", "Duplicate")
+        for (action in listOf(
+            """{"type":"text","key":"line","packId":"pchan"}""",
+            """{"type":"wait","durationMs":0,"packId":"pchan"}""",
+            """{"type":"choices","options":[],"packId":"pchan"}""",
+            """{"type":"jump","next":"other","packId":"pchan"}""",
+            """{"type":"end","packId":"pchan"}"""
+        )) {
+            invalid(document(action), "$path.packId", "Unexpected field")
+        }
+        invalid(document("""{"type":"choices","options":[{"id":"go","key":"line","next":"intro","packId":"pchan"}]}"""),
+            "$path.options[0].packId", "Unknown field")
+    }
+
+    @Test
+    fun stickerReferencesUseOneLoadPerPackAndIncludeEveryBranch() {
+        val idsByPack = StickerPack.entries.associateWith { pack ->
+            StickerRepository.load(context, pack).map { it.id }.toSet()
+        }
+        fun withSecondBranch(action: String) = parse(document(
             """{"type":"sticker","id":"amechan"},{"type":"choices","options":[{"id":"left","key":"left","next":"left"},{"id":"right","key":"right","next":"right"}]}""",
-            ""","left":[{"type":"sticker","id":"zzz"},$terminal],"right":[{"type":"wait","durationMs":0},{"type":"sticker","id":"$id"},$terminal]"""
+            ""","left":[{"type":"sticker","id":"zzz"},$terminal],"right":[{"type":"wait","durationMs":0},$action,{"type":"sticker","packId":"pchan","id":"love"},$terminal]"""
         ))
 
-        var reads = 0
-        DialogueRepository.validateStickerReferences(fixturePath, withSecondBranch("kawaikunai")) {
-            reads++
-            ameIds
+        val reads = mutableListOf<StickerPack>()
+        val valid = withSecondBranch("""{"type":"sticker","packId":"pchan","id":"love"}""")
+        DialogueRepository.validateStickerReferences(fixturePath, valid) { pack ->
+            reads.add(pack)
+            idsByPack.getValue(pack)
         }
-        assertEquals(1, reads)
-        for (id in listOf("unknown", "ok", "AMECHAN", " amechan ")) {
+        assertEquals(listOf(StickerPack.AME, StickerPack.PCHAN), reads)
+        val invalidReferences = mapOf(
+            """{"type":"sticker","id":"love"}""" to "Unknown sticker 'love' in pack 'ame'",
+            """{"type":"sticker","packId":"ame","id":"love"}""" to "Unknown sticker 'love' in pack 'ame'",
+            """{"type":"sticker","packId":"pchan","id":"amechan"}""" to "Unknown sticker 'amechan' in pack 'pchan'",
+            """{"type":"sticker","id":"unknown"}""" to "Unknown sticker 'unknown' in pack 'ame'",
+            """{"type":"sticker","id":"AMECHAN"}""" to "Unknown sticker 'AMECHAN' in pack 'ame'",
+            """{"type":"sticker","id":" amechan "}""" to "Unknown sticker ' amechan ' in pack 'ame'"
+        )
+        for ((action, problem) in invalidReferences) {
             val failure = assertThrows(DialogueContentException::class.java) {
-                DialogueRepository.validateStickerReferences(fixturePath, withSecondBranch(id)) { ameIds }
+                DialogueRepository.validateStickerReferences(fixturePath, withSecondBranch(action), idsByPack::getValue)
             }
             assertEquals(fixturePath, failure.assetPath)
-            assertTrue(failure.message.orEmpty().contains("$.nodes.right[1].id: Unknown Ame sticker '$id'"))
+            assertTrue(failure.message.orEmpty().contains("$.nodes.right[1].id: $problem"))
         }
     }
 
     @Test
-    fun textOnlyDoesNotNeedAmeAndCatalogFailurePointsToTheFirstReference() {
-        val catalogFailure = StickerCatalogException(StickerPack.AME.catalogPath, "Test catalog failure")
+    fun onlyReferencedCatalogsAreLoadedAndFailuresPointToTheFirstReference() {
         DialogueRepository.validateStickerReferences(fixturePath, parse(document("""{"type":"text","key":"line"},$terminal"""))) {
-            error("Text-only dialogue must not request a sticker catalog")
+            throw StickerCatalogException(it.catalogPath, "Unused catalog")
         }
-        val definition = parse(document("""{"type":"wait","durationMs":0},{"type":"sticker","id":"amechan"},$terminal"""))
-        val failure = assertThrows(DialogueContentException::class.java) {
-            DialogueRepository.validateStickerReferences(fixturePath, definition) { throw catalogFailure }
+        for ((pack, id) in listOf(StickerPack.AME to "amechan", StickerPack.PCHAN to "love")) {
+            val catalogFailure = StickerCatalogException(pack.catalogPath, "Required catalog failure")
+            val sticker = """{"type":"sticker","id":"$id","packId":"${pack.id}"}"""
+            val definition = parse(document("""{"type":"wait","durationMs":0},$sticker,$sticker,$terminal"""))
+            val calls = mutableListOf<StickerPack>()
+            DialogueRepository.validateStickerReferences(fixturePath, definition) { requested ->
+                calls.add(requested)
+                if (requested != pack) throw StickerCatalogException(requested.catalogPath, "Unused catalog")
+                setOf(id)
+            }
+            assertEquals(listOf(pack), calls)
+
+            val failure = assertThrows(DialogueContentException::class.java) {
+                DialogueRepository.validateStickerReferences(fixturePath, definition) { throw catalogFailure }
+            }
+            assertEquals(fixturePath, failure.assetPath)
+            assertTrue(failure.message.orEmpty().contains("$.nodes.intro[1].id"))
+            assertTrue(failure.message.orEmpty().contains("pack '${pack.id}'"))
+            assertTrue(failure.message.orEmpty().contains(pack.catalogPath))
+            assertSame(catalogFailure, failure.cause)
         }
-        assertEquals(fixturePath, failure.assetPath)
-        assertTrue(failure.message.orEmpty().contains("$.nodes.intro[1].id"))
-        assertTrue(failure.message.orEmpty().contains(StickerPack.AME.catalogPath))
-        assertSame(catalogFailure, failure.cause)
     }
 
     @Test
@@ -332,7 +384,7 @@ class DialogueRepositoryTest {
                 DialogueEngine.execute(
                     definition,
                     sendText = { texts.add(it.substringAfter("stream.") to (testScheduler.currentTime - start)) },
-                    sendSticker = { error("Unexpected sticker: $it") },
+                    sendSticker = { pack, id -> error("Unexpected sticker: $pack/$id") },
                     awaitChoice = { options ->
                         val expected = if (choices.size == 2) listOf("gaming", "talking") else listOf("help", "later")
                         assertEquals(expected, options.map { it.id })
@@ -359,7 +411,7 @@ class DialogueRepositoryTest {
             DialogueEngine.execute(
                 definition,
                 sendText = { events.add(it.removePrefix("dialogue.demo.stickers.") to (testScheduler.currentTime - start)) },
-                sendSticker = { events.add(it to (testScheduler.currentTime - start)) },
+                sendSticker = { pack, id -> events.add("$pack/$id" to (testScheduler.currentTime - start)) },
                 awaitChoice = { options ->
                     assertEquals(listOf("cute", "funny"), options.map { it.id })
                     events.add("prompt" to (testScheduler.currentTime - start))
@@ -368,8 +420,9 @@ class DialogueRepositoryTest {
                 }
             )
             assertEquals(listOf(
-                "intro" to 0L, "imajidorishiteru" to 700L, "question" to 1_400L, "prompt" to 1_400L,
-                sticker to 3_000L, "reply.$choice" to 3_700L, "kanzennakyuutai" to 4_400L
+                "intro" to 0L, "ame/imajidorishiteru" to 700L, "question" to 1_400L, "prompt" to 1_400L,
+                "ame/$sticker" to 3_000L, "reply.$choice" to 3_700L, "ame/kanzennakyuutai" to 4_400L,
+                "pchan/love" to 5_100L
             ), events)
         }
     }

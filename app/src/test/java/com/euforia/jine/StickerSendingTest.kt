@@ -66,6 +66,7 @@ class StickerSendingTest {
         val id = { error("Invalid sticker must not consume a message ID") }
         val now = { error("Invalid sticker must not read the clock") }
         assertNull(createStickerMessage("unavailable", stickers.keys, id, now))
+        assertNull(createStickerMessage("amechan", stickers.keys, id, now))
         assertNull(createStickerMessage("ok", emptySet(), id, now))
     }
 
@@ -82,7 +83,7 @@ class StickerSendingTest {
     }
 
     @Test
-    fun identicalIdsAreScopedByPackAndOnlyResolveForTheirSender() {
+    fun identicalIdsAreScopedByPackAndAmeCanUseEitherPack() {
         val pchan = stickers.getValue("ok")
         val ame = pchan.copy(textures = mapOf("es" to "textures/stickers/ame/es/ok.png"))
         val catalogs = StickerCatalogs(pchan = listOf(pchan), ame = listOf(ame))
@@ -90,11 +91,30 @@ class StickerSendingTest {
         val received = MessageContent.Sticker(AME_PACK_ID, "ok")
 
         assertSame(pchan, catalogs.resolve(MessageSender.PCHAN, sent))
+        assertSame(pchan, catalogs.resolve(MessageSender.AME, sent))
         assertSame(ame, catalogs.resolve(MessageSender.AME, received))
         assertNull(catalogs.resolve(MessageSender.PCHAN, received))
-        assertNull(catalogs.resolve(MessageSender.AME, sent))
         assertNull(catalogs.resolve(MessageSender.AME, received.copy(packId = "unknown")))
         assertNull(catalogs.resolve(MessageSender.PCHAN, sent.copy(packId = "unknown")))
         assertNull(catalogs.resolve(MessageSender.AME, received.copy(stickerId = "unknown")))
+    }
+
+    @Test
+    fun missingCatalogsOrIdsNeverFallBackToTheOtherPack() {
+        val pchan = stickers.getValue("love")
+        val ame = pchan.copy(id = "amechan", textures = mapOf("es" to "textures/stickers/ame/es/amechan.png"))
+        val shared = MessageContent.Sticker(PCHAN_PACK_ID, "love")
+        val own = MessageContent.Sticker(AME_PACK_ID, "amechan")
+        val catalogs = StickerCatalogs(pchan = listOf(pchan), ame = listOf(ame))
+        assertNull(catalogs.resolve(MessageSender.AME, own.copy(stickerId = shared.stickerId)))
+        assertNull(catalogs.resolve(MessageSender.AME, shared.copy(stickerId = own.stickerId)))
+
+        val withoutAme = StickerCatalogs(pchan = listOf(pchan))
+        assertSame(pchan, withoutAme.resolve(MessageSender.AME, shared))
+        assertNull(withoutAme.resolve(MessageSender.AME, own))
+        val withoutPchan = StickerCatalogs(pchan = null, ame = listOf(ame))
+        assertSame(ame, withoutPchan.resolve(MessageSender.AME, own))
+        assertNull(withoutPchan.resolve(MessageSender.AME, shared))
+        assertNull(withoutPchan.resolve(MessageSender.PCHAN, shared))
     }
 }

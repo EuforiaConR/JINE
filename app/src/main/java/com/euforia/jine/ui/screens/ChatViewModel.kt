@@ -3,7 +3,6 @@ package com.euforia.jine.ui.screens
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
@@ -247,7 +246,7 @@ internal class ChatViewModel(
             DialogueEngine.execute(
                 session.definition,
                 sendText = { textKey -> publishNarrativeMessage(MessageContent.Text(textKey)) },
-                sendSticker = { stickerId -> publishNarrativeMessage(MessageContent.Sticker(AME_PACK_ID, stickerId)) },
+                sendSticker = { packId, stickerId -> publishNarrativeMessage(MessageContent.Sticker(packId, stickerId)) },
                 awaitChoice = { options -> awaitDialogueChoice(session, options) }
             )
         } catch (error: IOException) {

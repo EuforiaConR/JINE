@@ -700,18 +700,31 @@ class ChatLocalizationTest {
             advanceChat(scenario, scheduler, 700)
             awaitMessage("hahaha, that was on purpose!", "timed-6")
             advanceChat(scenario, scheduler, 700)
-            awaitPickerSticker("ok", "Okay")
-            awaitHistoryEnd("timed-7")
+            awaitHiddenPanel()
             awaitMessage("I'm orb", "timed-7")
             assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
-            assertEquals(listOf("imajidorishiteru", "kawaikunai", "kanzennakyuutai"), chat.uiState.value.messages.mapNotNull {
-                val content = it.content as? MessageContent.Sticker
-                content?.takeIf { it.packId == AME_PACK_ID }?.stickerId
-            })
+            advanceChat(scenario, scheduler, 700)
+            awaitPickerSticker("ok", "Okay")
+            awaitHistoryEnd("timed-8")
+            assertReceivedStickerBounds("Love forever", "timed-8")
+            val completedEffects = arrayOf(receive, receive, receive, click, stamp, receive, receive, receive, receive)
+            assertEffects(*completedEffects)
+            val stickers = chat.uiState.value.messages.filter { it.content is MessageContent.Sticker }
+            assertEquals(listOf(
+                MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"),
+                MessageContent.Sticker(AME_PACK_ID, "kawaikunai"),
+                MessageContent.Sticker(AME_PACK_ID, "kanzennakyuutai"),
+                MessageContent.Sticker(PCHAN_PACK_ID, "love")
+            ), stickers.map { it.content })
+            assertTrue(stickers.all { it.sender == MessageSender.AME && it.readAt == null })
+
+            scenario.onActivity { language.value = "es" }
+            assertReceivedStickerBounds("Que viva el amor", "timed-8")
+            assertEffects(*completedEffects)
 
             scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, previewIds.first())
-            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "timed-7")
-            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
+            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "timed-8")
+            assertEffects(*completedEffects)
             scenario.onActivity {
                 assertEquals(1, audio.musicPreparations)
                 assertEquals(1, audio.musicStarts)
@@ -722,18 +735,23 @@ class ChatLocalizationTest {
             scenario.recreate()
             scenario.onActivity(::showChat)
             assertSame(originalChat, chat)
-            awaitMessage("I'm orb", "timed-7")
+            awaitMessage("Que viva el amor", "timed-8")
             assertEquals(completed, chat.uiState.value)
-            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive)
+            assertEffects(*completedEffects)
             scenario.onActivity {
                 assertEquals(1, audio.musicPreparations)
                 assertEquals(2, audio.musicStarts)
             }
             awaitNode("Debug · Demo narrativa")
             awaitNode("Debug · Stickers de Ame")
-            tap(awaitPickerSticker("ok", "Okay"))
-            awaitMessage("Okay", "timed-8")
-            assertEffects(receive, receive, receive, click, stamp, receive, receive, receive, click, stamp)
+            tap(awaitPickerSticker("love", "Que viva el amor"))
+            val sent = boundsOf(awaitMessage("Que viva el amor", "timed-9"))
+            val sentRow = boundsOf(awaitTag("${CHAT_MESSAGE_TAG_PREFIX}timed-9"))
+            assertTrue(sent.centerX() > sentRow.centerX())
+            advanceChat(scenario, scheduler, 650)
+            awaitMessage("Leído", "timed-9")
+            assertNull(findNodeInTag("${CHAT_MESSAGE_TAG_PREFIX}timed-8") { it.text?.toString() == "Leído" })
+            assertEffects(*completedEffects, click, stamp)
         }
     }
 
@@ -1131,9 +1149,22 @@ class ChatLocalizationTest {
 
     @Test
     fun receivedStickerIsExactlyTheLocalizedSpriteWithAnInsetAndNoDecoration() {
+        assertReceivedStickerPixels(StickerPack.AME, "kawaikunai", "Qué poco mono", "So not cute!")
+    }
+
+    @Test
+    fun sharedLoveStickerReceivedFromAmeUsesTheLocalizedPchanTextureWithoutDecoration() {
+        assertReceivedStickerPixels(StickerPack.PCHAN, "love", "Que viva el amor", "Love forever")
+    }
+
+    private fun assertReceivedStickerPixels(pack: StickerPack, id: String, spanishLabel: String, englishLabel: String) {
         val language = mutableStateOf("es")
-        val catalogs = StickerCatalogs(pchan = null, ame = StickerRepository.load(context, StickerPack.AME))
-        val received = Message("received", MessageSender.AME, MessageContent.Sticker(AME_PACK_ID, "kawaikunai"), 1L, 2L)
+        val stickers = StickerRepository.load(context, pack)
+        val catalogs = when (pack) {
+            StickerPack.AME -> StickerCatalogs(pchan = null, ame = stickers)
+            StickerPack.PCHAN -> StickerCatalogs(pchan = stickers)
+        }
+        val received = Message("received", MessageSender.AME, MessageContent.Sticker(pack.id, id), 1L, 2L)
         val background = JineChatBackground.toArgb()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -1143,7 +1174,7 @@ class ChatLocalizationTest {
                         Column(Modifier.fillMaxWidth().background(JineChatBackground)) {
                             ChatMessageItem(received, localization, catalogs)
                             PixelImage(
-                                path = "${StickerPack.AME.textureDirectory}/${localization.language}/kawaikunai.png",
+                                path = "${pack.textureDirectory}/${localization.language}/$id.png",
                                 modifier = Modifier.size(72.dp),
                                 contentDescription = "Reference received sprite"
                             )
@@ -1152,18 +1183,10 @@ class ChatLocalizationTest {
                 }
             }
 
-            fun assertSticker(label: String, receipt: String): IntArray {
+            fun assertSticker(label: String): IntArray {
                 val tag = "$CHAT_MESSAGE_TAG_PREFIX${received.id}"
-                val image = awaitMessage(label, received.id)
-                val bounds = boundsOf(image)
+                val bounds = assertReceivedStickerBounds(label, received.id)
                 val row = boundsOf(awaitTag(tag))
-                val density = context.resources.displayMetrics.density
-                assertEquals((40 * density).roundToInt(), bounds.left - row.left)
-                assertEquals((72 * density).roundToInt(), bounds.width())
-                assertEquals(bounds.height(), row.height())
-                assertTrue(bounds.centerX() < row.centerX())
-                assertFalse(image.isClickable)
-                assertNull(findNodeInTag(tag) { it.text?.toString() in setOf(label, receipt) })
 
                 val pixels = capturePixels(scenario, bounds)
                 val reference = capturePixels(scenario, boundsOf(awaitNode("Reference received sprite")))
@@ -1176,12 +1199,30 @@ class ChatLocalizationTest {
                 return pixels
             }
 
-            val spanish = assertSticker("Qué poco mono", "Leído")
+            val spanish = assertSticker(spanishLabel)
             scenario.onActivity { language.value = "en" }
-            val english = assertSticker("So not cute!", "Read")
+            val english = assertSticker(englishLabel)
             assertFalse(spanish.contentEquals(english))
             assertEquals(listOf(received.id), visibleMessageIds())
         }
+    }
+
+    private fun assertReceivedStickerBounds(label: String, id: String): Rect {
+        val tag = "$CHAT_MESSAGE_TAG_PREFIX$id"
+        val image = awaitMessage(label, id)
+        val bounds = boundsOf(image)
+        val row = boundsOf(awaitTag(tag))
+        val density = context.resources.displayMetrics.density
+        assertEquals((40 * density).roundToInt(), bounds.left - row.left)
+        assertEquals((72 * density).roundToInt(), bounds.width())
+        assertEquals((72 * density).roundToInt(), bounds.height())
+        assertEquals(bounds.height(), row.height())
+        assertTrue(bounds.centerX() < row.centerX())
+        assertFalse(image.isClickable)
+        assertNull(findNodeInTag(tag) {
+            it.text != null || (it.contentDescription != null && it.contentDescription.toString() != label)
+        })
+        return bounds
     }
 
     @Test
@@ -1235,14 +1276,17 @@ class ChatLocalizationTest {
     @Test
     fun readReceiptBelongsToOneMessageAndSentImageMatchesTheLocalizedAsset() {
         val language = mutableStateOf("es")
-        val catalogs = StickerCatalogs(pchan = StickerRepository.load(context))
+        val catalogs = StickerCatalogs(
+            pchan = StickerRepository.load(context),
+            ame = StickerRepository.load(context, StickerPack.AME)
+        )
         val sticker = MessageContent.Sticker(PCHAN_PACK_ID, "love")
         val unread = Message("unread", MessageSender.PCHAN, sticker, sentAt = 1L)
         val read = Message("read", MessageSender.PCHAN, sticker, sentAt = 2L, readAt = 3L)
         val unavailable = listOf(
-            unread.copy(id = "wrong_pack", content = sticker.copy(packId = "ame")),
+            unread.copy(id = "wrong_pack", content = MessageContent.Sticker(AME_PACK_ID, "amechan")),
             unread.copy(id = "unknown_sticker", content = sticker.copy(stickerId = "unknown")),
-            unread.copy(id = "ame_sticker", sender = MessageSender.AME)
+            unread.copy(id = "unknown_pack", sender = MessageSender.AME, content = sticker.copy(packId = "unknown"))
         )
         val short = Message(
             "pchan_short",

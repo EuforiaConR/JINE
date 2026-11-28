@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
+import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueAction.End
 import com.euforia.jine.data.model.dialogue.DialogueAction.Jump
@@ -134,15 +135,19 @@ class ChatNarrativeTest {
             tick(699)
             assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
             tick(1)
+            assertEquals(MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"), chat.state.messages.last().content)
+            tick(699)
+            assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
+            tick(1)
 
             val published = chat.state.messages.drop(before.size)
             assertEquals(listOf(
                 MessageContent.Text("intro"), MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"),
                 MessageContent.Text("question"), MessageContent.Text("choice.$choice"),
                 MessageContent.Sticker(AME_PACK_ID, branchSticker), MessageContent.Text("reply.$choice"),
-                MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru")
+                MessageContent.Sticker(AME_PACK_ID, "imajidorishiteru"), MessageContent.Sticker(PCHAN_PACK_ID, "love")
             ), published.map { it.content })
-            assertEquals(listOf(0L, 700L, 1_400L, 1_400L, 3_000L, 3_700L, 4_400L), published.map { it.sentAt - start })
+            assertEquals(listOf(0L, 700L, 1_400L, 1_400L, 3_000L, 3_700L, 4_400L, 5_100L), published.map { it.sentAt - start })
             assertEquals(read, published.single { it.sender == MessageSender.PCHAN })
             assertTrue(published.filter { it.sender == MessageSender.AME }.all { it.readAt == null })
             assertEquals(chat.state.messages.size, chat.state.messages.map { it.id }.toSet().size)
@@ -159,7 +164,7 @@ class ChatNarrativeTest {
         val chat = createChat()
         assertTrue(chat.sendSticker("love", stickers))
         tick(300)
-        assertTrue(chat.requestDialogue(linearDialogue(SendSticker("amechan"), End)))
+        assertTrue(chat.requestDialogue(linearDialogue(SendSticker("love", PCHAN_PACK_ID), End)))
         tick(1_999)
         val freeSend = chat.state.messages[3]
         assertEquals(650L, freeSend.readAt)
@@ -168,7 +173,9 @@ class ChatNarrativeTest {
         tick(1)
         val last = chat.state.messages.last()
         assertEquals(MessageSender.AME, last.sender)
-        assertEquals(MessageContent.Sticker(AME_PACK_ID, "amechan"), last.content)
+        assertEquals(freeSend.content, last.content)
+        assertNotEquals(freeSend.id, last.id)
+        assertNull(last.readAt)
         assertEquals(2_300L, last.sentAt)
         assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02"), chat.textKeys)
         assertEquals(freeSend, chat.state.messages[3])
@@ -413,10 +420,10 @@ class ChatNarrativeTest {
                 tick(300)
             },
             { chat ->
-                val graph = linearDialogue(SendSticker("amechan"), Wait(700), SendSticker("zzz"), End)
+                val graph = linearDialogue(SendSticker("love", PCHAN_PACK_ID), Wait(700), SendSticker("zzz"), End)
                 assertTrue(chat.requestDialogue(graph))
                 tick(300)
-                assertEquals(MessageContent.Sticker(AME_PACK_ID, "amechan"), chat.state.messages.last().content)
+                assertEquals(MessageContent.Sticker(PCHAN_PACK_ID, "love"), chat.state.messages.last().content)
             },
             { chat ->
                 assertTrue(chat.requestDialogue(singleChoice()))
@@ -530,7 +537,7 @@ class ChatNarrativeTest {
         )),
         "cute" to DialogueNode(listOf(SendSticker("amechan"), Wait(700), SendText("reply.cute"), Jump("outro"))),
         "funny" to DialogueNode(listOf(SendSticker("kawaikunai"), Wait(700), SendText("reply.funny"), Jump("outro"))),
-        "outro" to DialogueNode(listOf(Wait(700), SendSticker("imajidorishiteru"), End))
+        "outro" to DialogueNode(listOf(Wait(700), SendSticker("imajidorishiteru"), Wait(700), SendSticker("love", PCHAN_PACK_ID), End))
     ))
 
     private fun singleChoice(vararg ending: DialogueAction = arrayOf(End)): DialogueDefinition = DialogueDefinition(

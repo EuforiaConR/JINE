@@ -51,6 +51,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.euforia.jine.core.audio.AudioFocusChange
 import com.euforia.jine.core.audio.AudioSessionViewModel
+import com.euforia.jine.core.audio.ChatAudioVolumes
 import com.euforia.jine.core.audio.ChatSoundEvents
 import com.euforia.jine.core.audio.ChatSoundCoordinator
 import com.euforia.jine.core.audio.JineAudioManager
@@ -494,9 +495,18 @@ class ChatAnimationTest {
     }
 
     @Test
-    fun newAmeStickerUsesTheHistoryFadeAndOneReceiveWithNoReplay() = withHost {
+    fun newAmeStickerUsesTheHistoryFadeAndOneReceiveWithNoReplay() = assertReceivedStickerAudio(
+        AME_PACK_ID, "kawaikunai", "aseru", "So not cute!"
+    )
+
+    @Test
+    fun newSharedStickerFromAmeUsesTheSameFadeAndReceiveWithNoReplay() = assertReceivedStickerAudio(
+        PCHAN_PACK_ID, "love", "ok", "Love forever"
+    )
+
+    private fun assertReceivedStickerAudio(packId: String, stickerId: String, instantId: String, englishLabel: String) = withHost {
         val language = mutableStateOf("es")
-        val established = ameSticker("established-sticker", "kawaikunai")
+        val established = ameSticker("established-sticker", stickerId, packId)
         val history = mutableStateOf(List(8) { text("older-$it", key = "dialogue.preview.greeting") } + established)
         val audio = RecordingSounds(TestCoroutineScheduler())
         val focus = TestAudioFocus()
@@ -506,11 +516,12 @@ class ChatAnimationTest {
             override fun prepare() { preparations++ }
             override fun play() { plays++ }
         }
+        lateinit var session: AudioSessionViewModel
         scenario.onActivity { activity ->
             val factory = viewModelFactory {
                 initializer { AudioSessionViewModel(JineAudioManager(music, ChatSoundCoordinator(audio), focus)) }
             }
-            val session = ViewModelProvider(activity, factory)[AudioSessionViewModel::class.java]
+            session = ViewModelProvider(activity, factory)[AudioSessionViewModel::class.java]
             val host = session.bindHost(activity.lifecycle)
             activity.setContent {
                 History(history.value, language.value, height = 230.dp, sounds = rememberChatSounds(host) { history.value })
@@ -520,7 +531,7 @@ class ChatAnimationTest {
         val reference = row(established.id).pixels()
         assertTrue(audio.effects.isEmpty())
 
-        val first = ameSticker("new-sticker", "kawaikunai")
+        val first = ameSticker("new-sticker", stickerId, packId)
         onMain { history.value += first }
         at(0)
         assertTrue(row(first.id).pixels().values.all { near(it, JineChatBackground.toArgb(), 1) })
@@ -529,7 +540,7 @@ class ChatAnimationTest {
         assertBlended(row(first.id).pixels(), reference, alpha = 0.5f)
         onMain { language.value = "en" }
         at(200)
-        assertTrue(row(first.id).find { it.contentDescription?.toString() == "So not cute!" } != null)
+        assertTrue(row(first.id).find { it.contentDescription?.toString() == englishLabel } != null)
         val englishPixels = row(first.id).pixels().values
         scrollTo(0)
         assertNull(findTag("$CHAT_MESSAGE_TAG_PREFIX${first.id}"))
@@ -538,7 +549,7 @@ class ChatAnimationTest {
         assertEquals(listOf(SoundEffect.RECEIVE), audio.effects)
         assertEquals(1, plays)
 
-        val instant = ameSticker("instant-sticker", "aseru")
+        val instant = ameSticker("instant-sticker", instantId, packId)
         onMain {
             motion.scaleFactor = 0f
             history.value += instant
@@ -547,7 +558,7 @@ class ChatAnimationTest {
         assertTrue(row(instant.id).pixels().values.any { !near(it, JineChatBackground.toArgb(), 1) })
         assertEquals(List(2) { SoundEffect.RECEIVE }, audio.effects)
 
-        val undelivered = ameSticker("while-focus-lost", "zzz")
+        val undelivered = ameSticker("while-focus-lost", stickerId, packId)
         onMain {
             focus.emit(AudioFocusChange.TRANSIENT_LOSS)
             history.value += undelivered
@@ -557,7 +568,7 @@ class ChatAnimationTest {
         row(undelivered.id)
         assertEquals(List(2) { SoundEffect.RECEIVE }, audio.effects)
 
-        val inBackground = ameSticker("while-backgrounded", "kiitenai")
+        val inBackground = ameSticker("while-backgrounded", stickerId, packId)
         scenario.moveToState(Lifecycle.State.CREATED)
         onMain { history.value += inBackground }
         scenario.moveToState(Lifecycle.State.RESUMED)
@@ -565,7 +576,18 @@ class ChatAnimationTest {
         row(inBackground.id)
         assertEquals(List(2) { SoundEffect.RECEIVE }, audio.effects)
 
-        val next = ameSticker("after-resume", "amechan")
+        val muted = ameSticker("while-muted", stickerId, packId)
+        onMain {
+            session.setVolumes(ChatAudioVolumes(sfx = 0f))
+            history.value += muted
+        }
+        settle()
+        row(muted.id)
+        onMain { session.setVolumes(ChatAudioVolumes()) }
+        settle()
+        assertEquals(List(2) { SoundEffect.RECEIVE }, audio.effects)
+
+        val next = ameSticker("after-resume", stickerId, packId)
         onMain { history.value += next }
         settle()
         row(next.id)
@@ -764,8 +786,8 @@ class ChatAnimationTest {
     private fun sticker(id: String) =
         Message(id, MessageSender.PCHAN, MessageContent.Sticker(PCHAN_PACK_ID, "love"), sentAt = 0L)
 
-    private fun ameSticker(messageId: String, stickerId: String) =
-        Message(messageId, MessageSender.AME, MessageContent.Sticker(AME_PACK_ID, stickerId), 0L, readAt = 1L)
+    private fun ameSticker(messageId: String, stickerId: String, packId: String) =
+        Message(messageId, MessageSender.AME, MessageContent.Sticker(packId, stickerId), 0L, readAt = 1L)
 
     private fun row(id: String) = awaitTag("$CHAT_MESSAGE_TAG_PREFIX$id")
     private fun option(choice: DialogueChoice) = awaitTag("$CHAT_CHOICE_TAG_PREFIX${choice.id}")

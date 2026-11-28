@@ -1,5 +1,7 @@
 package com.euforia.jine
 
+import com.euforia.jine.data.model.AME_PACK_ID
+import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.model.dialogue.DialogueAction.End
 import com.euforia.jine.data.model.dialogue.DialogueAction.Jump
@@ -63,12 +65,22 @@ class DialogueDefinitionTest {
     @Test
     fun stickerIsAnOrdinaryActionThatStillRequiresATerminal() {
         val sticker = SendSticker("valid-in-the-domain")
-        val actions = listOf(sticker, End)
+        assertEquals(AME_PACK_ID, sticker.packId)
+        val actions = listOf(sticker, SendSticker("shared", PCHAN_PACK_ID), End)
         val definition = DialogueDefinition("stickers", "intro", mapOf("intro" to DialogueNode(actions)))
         assertEquals(actions, definition.nodes.getValue("intro").actions)
         reject("terminal action") { definition(sticker) }
         reject("terminal action") { definition(End, sticker) }
         reject("Dialogue 'test': Blank sticker ID in node 'entry'") { definition(SendSticker(" \t "), End) }
+    }
+
+    @Test
+    fun stickerPackMustMatchASupportedIdExactly() {
+        for (pack in listOf("", " ", "AME", "pchan ", "other")) {
+            reject("Dialogue 'test': Unknown sticker pack '$pack' in node 'entry'") {
+                definition(SendSticker("love", pack), End)
+            }
+        }
     }
 
     @Test

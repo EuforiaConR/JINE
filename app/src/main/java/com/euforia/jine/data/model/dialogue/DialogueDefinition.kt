@@ -1,12 +1,14 @@
 package com.euforia.jine.data.model.dialogue
 
+import com.euforia.jine.data.model.AME_PACK_ID
+import com.euforia.jine.data.model.StickerPack
 import java.util.Collections
 
 internal data class DialogueOption(val id: String, val textKey: String, val nextNodeId: String)
 
 internal sealed interface DialogueAction {
     data class SendText(val textKey: String) : DialogueAction
-    data class SendSticker(val stickerId: String) : DialogueAction
+    data class SendSticker(val stickerId: String, val packId: String = AME_PACK_ID) : DialogueAction
     data class Wait(val durationMs: Long) : DialogueAction
 
     sealed interface Terminal : DialogueAction
@@ -51,8 +53,11 @@ internal class DialogueDefinition(
                 is DialogueAction.SendText -> validate(action.textKey.isNotBlank()) {
                     "Blank text key in node '$nodeId'"
                 }
-                is DialogueAction.SendSticker -> validate(action.stickerId.isNotBlank()) {
-                    "Blank sticker ID in node '$nodeId'"
+                is DialogueAction.SendSticker -> {
+                    validate(action.stickerId.isNotBlank()) { "Blank sticker ID in node '$nodeId'" }
+                    validate(StickerPack.fromId(action.packId) != null) {
+                        "Unknown sticker pack '${action.packId}' in node '$nodeId'"
+                    }
                 }
                 is DialogueAction.Wait -> validate(action.durationMs >= 0) { "Negative wait in node '$nodeId'" }
                 is DialogueAction.Terminal -> Unit
