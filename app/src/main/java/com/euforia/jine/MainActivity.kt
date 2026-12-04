@@ -16,6 +16,6 @@ class MainActivity : ComponentActivity() {
         val audioProvider = ViewModelProvider(this, AudioSessionViewModel.factory(applicationContext))
         val audio = audioProvider[AudioSessionViewModel::class.java]
         val audioHost = audio.bindHost(lifecycle)
-        setContent { JineApp(chat, audioHost = audioHost) }
+        setContent { PchanSimulatorApp(chat, audioHost = audioHost) }
     }
 }

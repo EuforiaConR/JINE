@@ -50,7 +50,10 @@ internal fun AmeStickerDemo(
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Box(Modifier.weight(1f)) {
-            ChatContent(ChatUiState(messages, inputMode = ChatInputMode.Hidden), language, catalogs, sounds = sounds)
+            ChatContent(
+                ChatUiState(messages, inputMode = ChatInputMode.Hidden), language, catalogs,
+                sounds = sounds, onClose = onClose
+            )
         }
         if (catalogs.ame == null) Text("No se pudo cargar el catálogo de Ame.")
         TextButton(

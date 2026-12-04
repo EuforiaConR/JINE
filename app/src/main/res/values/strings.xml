@@ -1,9 +1,11 @@
 <resources>
-    <string name="app_name" translatable="false">JINE</string>
+    <string name="app_name" translatable="false">Pchan Simulator</string>
+    <string name="jine_name" translatable="false">JINE</string>
     <string name="chat_window_icon">Icono de JINE</string>
     <string name="chat_window_minimize">Minimizar</string>
     <string name="chat_window_maximize">Maximizar</string>
     <string name="chat_window_close">Cerrar</string>
+    <string name="chat_close_action">Cerrar JINE</string>
     <string name="chat_ame_avatar">Avatar de Ame-chan</string>
     <string name="chat_message_read">Leído</string>
     <string name="chat_message_unavailable">Mensaje no disponible</string>

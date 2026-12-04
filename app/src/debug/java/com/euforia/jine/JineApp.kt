@@ -41,7 +41,8 @@ internal fun JineApp(
     audioHost: JineAudioManager.Host? = null,
     loadDialogue: (Context) -> DialogueDefinition = { DialogueRepository.load(it, JineAssets.Dialogues.STREAM_DEMO) },
     loadStickerDialogue: (Context) -> DialogueDefinition = { DialogueRepository.load(it, JineAssets.Dialogues.AME_STICKERS_DEMO) },
-    language: String = JineLanguageManager.DEFAULT_LANGUAGE
+    language: String = JineLanguageManager.DEFAULT_LANGUAGE,
+    onClose: (() -> Unit)? = null
 ) {
     val context = LocalContext.current.applicationContext
     val catalogs = rememberStickerCatalogs()
@@ -61,7 +62,7 @@ internal fun JineApp(
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Box(Modifier.weight(1f)) {
             chatScreenState.SaveableStateProvider("real-chat") {
-                ChatScreen(chat, language = language, audioHost = audioHost, catalogs = catalogs)
+                ChatScreen(chat, language = language, audioHost = audioHost, catalogs = catalogs, onClose = onClose)
             }
         }
         Row(Modifier.fillMaxWidth()) {

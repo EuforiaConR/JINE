@@ -5,6 +5,7 @@ object JineAssets {
         const val WINDOW_BASE = "textures/ui/windowbase_active.png"
         const val WINDOW_ICON = "textures/ui/windowbase_icon.png"
         const val APP_ICON = "textures/ui/app_jine_icon.png"
+        const val SIMULATOR_ICON = "textures/ui/icon_app.png"
         const val BUTTON_CLOSE = "textures/ui/button_close.png"
         const val BUTTON_MAXIMIZE = "textures/ui/button_maximize.png"
         const val BUTTON_MINIMIZE = "textures/ui/button_minimize.png"
@@ -37,6 +38,7 @@ object JineAssets {
     }
 
     object Backgrounds {
+        const val PHONE = "textures/backgrounds/phone_bg.png"
         const val JINE = "textures/backgrounds/jine_bg.png"
     }
 

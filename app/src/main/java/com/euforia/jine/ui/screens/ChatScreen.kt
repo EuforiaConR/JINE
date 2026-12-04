@@ -80,6 +80,7 @@ internal fun ChatScreen(
     language: String = JineLanguageManager.DEFAULT_LANGUAGE,
     audioHost: JineAudioManager.Host? = null,
     catalogs: StickerCatalogs = rememberStickerCatalogs(),
+    onClose: (() -> Unit)? = null,
     onStickerSent: (Sticker) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -100,7 +101,8 @@ internal fun ChatScreen(
             onChoicePressed = { promptId, choiceId ->
                 if (viewModel.chooseDialogueOption(promptId, choiceId)) sounds?.onInteractionAccepted()
             },
-            sounds = sounds
+            sounds = sounds,
+            onClose = onClose
         )
     }
 }
@@ -144,14 +146,15 @@ internal fun ChatContent(
     catalogs: StickerCatalogs,
     onStickerPressed: (Sticker) -> Unit = {},
     onChoicePressed: (promptId: String, choiceId: String) -> Unit = { _, _ -> },
-    sounds: ChatSoundEvents? = null
+    sounds: ChatSoundEvents? = null,
+    onClose: (() -> Unit)? = null
 ) {
     val localization = rememberLocalization(language)
     val historyState = rememberLazyListState()
 
     // The resolved language may be Spanish if the requested catalog was unavailable.
     ProvideLocalizedResources(localization.language) {
-        JineWindow(header = { ChatHeader() }) {
+        JineWindow(header = { ChatHeader(closeActionAvailable = onClose != null) }, onClose = onClose) {
             PixelTiledImage(
                 path = JineAssets.Backgrounds.JINE,
                 modifier = Modifier.matchParentSize(),

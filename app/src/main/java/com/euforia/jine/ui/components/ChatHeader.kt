@@ -16,7 +16,8 @@ import com.euforia.jine.ui.theme.pixelFontSize
 
 @Composable
 fun ChatHeader(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    closeActionAvailable: Boolean = false
 ) {
     val iconSize = 20.dp * JINE_UI_SCALE
 
@@ -38,7 +39,7 @@ fun ChatHeader(
         )
 
         Text(
-            text = localizedStringResource(R.string.app_name),
+            text = localizedStringResource(R.string.jine_name),
             fontFamily = ZpixFont,
             fontSize = pixelFontSize(12.sp * JINE_UI_SCALE),
             letterSpacing = 0.sp,
@@ -69,8 +70,11 @@ fun ChatHeader(
 
             PixelImage(
                 path = JineAssets.Ui.BUTTON_CLOSE,
-                modifier = Modifier.size(iconSize),
-                contentDescription = localizedStringResource(R.string.chat_window_close)
+                // Keep the adjacent decorative control outside the close button's 48 dp target.
+                modifier = Modifier
+                    .padding(start = if (closeActionAvailable) 6.dp * JINE_UI_SCALE else 0.dp)
+                    .size(iconSize),
+                contentDescription = if (closeActionAvailable) null else localizedStringResource(R.string.chat_window_close)
             )
         }
     }

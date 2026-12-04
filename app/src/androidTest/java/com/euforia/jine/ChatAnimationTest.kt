@@ -79,6 +79,8 @@ import com.euforia.jine.ui.components.CHAT_MESSAGE_TAG_PREFIX
 import com.euforia.jine.ui.components.ChatHistory
 import com.euforia.jine.ui.components.DialogueChoicePanel
 import com.euforia.jine.ui.components.PICKER_STICKER_TAG_PREFIX
+import com.euforia.jine.ui.components.JINE_CLOSE_TAG
+import com.euforia.jine.ui.screens.PHONE_JINE_ICON_TAG
 import com.euforia.jine.ui.screens.ChatInputMode
 import com.euforia.jine.ui.screens.ChatScreen
 import com.euforia.jine.ui.screens.ChatViewModel
@@ -623,11 +625,39 @@ class ChatAnimationTest {
         assertEquals(2, focus.requests)
     }
 
+    @Test
+    fun leavingJineMidFadeDoesNotPlayThePendingStampOrReplayTheRow() = withHost {
+        val scheduler = TestCoroutineScheduler()
+        val player = RecordingSounds(scheduler)
+        val chat = attachSoundChat(scheduler, player, includePhone = true)
+        tap(awaitTag(PHONE_JINE_ICON_TAG))
+        settle(5)
+        tap(awaitTag("${PICKER_STICKER_TAG_PREFIX}ok"))
+        settle()
+        val id = chat.uiState.value.messages.last().id
+        at(100)
+        row(id)
+        assertEquals(listOf(SoundEffect.CLICK), player.effects)
+
+        tap(awaitTag(JINE_CLOSE_TAG))
+        settle(5)
+        at(1_000)
+        tap(awaitTag(PHONE_JINE_ICON_TAG))
+        settle(5)
+        val reopened = row(id).pixels()
+        at(1_300)
+        assertTrue("The reopened row should already be at its final opacity",
+            reopened.values.contentEquals(row(id).pixels().values))
+        assertEquals(id, chat.uiState.value.messages.last().id)
+        assertEquals(listOf(SoundEffect.CLICK), player.effects)
+    }
+
     private fun attachSoundChat(
         scheduler: TestCoroutineScheduler,
         player: RecordingSounds,
         language: androidx.compose.runtime.State<String> = mutableStateOf("es"),
-        focus: TestAudioFocus = TestAudioFocus()
+        focus: TestAudioFocus = TestAudioFocus(),
+        includePhone: Boolean = false
     ): ChatViewModel {
         lateinit var chat: ChatViewModel
         scenario.onActivity { activity ->
@@ -643,7 +673,11 @@ class ChatAnimationTest {
             val host = audio.bindHost(activity.lifecycle)
             activity.setContent {
                 CompositionLocalProvider(LocalChatAnimationSpec provides spec) {
-                    ChatScreen(chat, language = language.value, audioHost = host)
+                    if (includePhone) {
+                        PchanSimulatorApp(chat, host, language = language.value)
+                    } else {
+                        ChatScreen(chat, language = language.value, audioHost = host)
+                    }
                 }
             }
         }
