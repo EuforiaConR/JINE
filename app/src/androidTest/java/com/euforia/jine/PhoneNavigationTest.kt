@@ -12,8 +12,19 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -35,6 +46,8 @@ import com.euforia.jine.ui.components.CHAT_HISTORY_TAG
 import com.euforia.jine.ui.components.CHAT_MESSAGE_TAG_PREFIX
 import com.euforia.jine.ui.components.JINE_CLOSE_TAG
 import com.euforia.jine.ui.components.PICKER_STICKER_TAG_PREFIX
+import com.euforia.jine.ui.components.PhoneAppGrid
+import com.euforia.jine.ui.components.PhoneAppShortcut
 import com.euforia.jine.ui.screens.CHAT_PANEL_TAG
 import com.euforia.jine.ui.screens.ChatInputMode
 import com.euforia.jine.ui.screens.ChatViewModel
@@ -62,6 +75,7 @@ import org.junit.runner.RunWith
 class PhoneNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation get() = instrumentation.uiAutomation
+    private val density get() = instrumentation.targetContext.resources.displayMetrics.density
 
     @Before
     fun reportAccessibilityTags() {
@@ -90,13 +104,7 @@ class PhoneNavigationTest {
             assertTrue(access.isClickable)
             assertTrue(access.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             access.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            node(PHONE_JINE_SCREEN_TAG)
-            node(CHAT_HISTORY_TAG)
-            val close = node(JINE_CLOSE_TAG)
-            val maximize = awaitNode("Maximizar") { it.contentDescription?.toString() == "Maximizar" }
-            assertEquals("Cerrar JINE", close.contentDescription.toString())
-            assertTrue(maximize.bounds().right <= close.bounds().left)
-            close.click()
+            assertCloseControl("Cerrar JINE").click()
             node(PHONE_HOME_TAG)
             openJine()
             node(CHAT_HISTORY_TAG)
@@ -107,6 +115,67 @@ class PhoneNavigationTest {
                 activity.onBackPressedDispatcher.onBackPressed()
             }
             node(PHONE_HOME_TAG)
+        }
+    }
+
+    @Test
+    fun bothDestinationsUsePastelSystemBarsWithDarkIndicators() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            node(PHONE_HOME_TAG)
+            lateinit var status: List<Rect>
+            lateinit var navigation: List<Rect>
+            scenario.onActivity { activity ->
+                val decor = activity.window.decorView
+                val controller = WindowCompat.getInsetsController(activity.window, decor)
+                assertTrue(controller.isAppearanceLightStatusBars)
+                assertTrue(controller.isAppearanceLightNavigationBars)
+                val location = IntArray(2)
+                decor.getLocationOnScreen(location)
+                val window = Rect(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
+                val insets = checkNotNull(ViewCompat.getRootWindowInsets(decor))
+                status = insetRegions(window, insets.getInsets(WindowInsetsCompat.Type.statusBars()))
+                navigation = insetRegions(window, insets.getInsets(WindowInsetsCompat.Type.navigationBars()))
+            }
+            assertTrue(status.isNotEmpty())
+            assertTrue(navigation.isNotEmpty())
+            assertPastelBars(status + navigation)
+            openJine()
+            node(CHAT_HISTORY_TAG)
+            assertPastelBars(status + navigation)
+        }
+    }
+
+    @Test
+    fun gridWrapsInOrderAndKeepsThreeEqualCellsInNarrowSpace() {
+        val opened = AtomicReference<Int>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    Box(Modifier.width(177.dp).semantics {
+                        testTagsAsResourceId = true
+                        testTag = "test-phone-grid"
+                    }) {
+                        PhoneAppGrid((1..4).map { id ->
+                            PhoneAppShortcut("test-app-$id", JineAssets.Ui.APP_ICON, R.string.jine_name) {
+                                opened.set(id)
+                            }
+                        })
+                    }
+                }
+            }
+            val cells = (1..4).map { node("test-app-$it") }
+            val (first, second, third, fourth) = cells.map { it.bounds() }
+            assertEquals(first.top, second.top)
+            assertEquals(first.top, third.top)
+            assertEquals(first.right, second.left)
+            assertEquals(second.right, third.left)
+            assertEquals(first.left, fourth.left)
+            assertEquals(first.right, fourth.right)
+            assertTrue(fourth.top > first.bottom)
+            cells.forEach { assertEquals(first.width().toFloat(), it.bounds().width().toFloat(), 1f) }
+            assertEquals(4, node("test-phone-grid").visibleSubtree().count { it.isClickable })
+            cells.last().click()
+            assertEquals(4, opened.get())
         }
     }
 
@@ -138,22 +207,27 @@ class PhoneNavigationTest {
         phone.onMain { phone.language.value = "en" }
         text("Saturday, December 5")
 
-        val home = node(PHONE_HOME_TAG).bounds()
+        val homeNode = node(PHONE_HOME_TAG)
+        assertEquals(1, homeNode.visibleSubtree().count { it.text?.toString() == "00:00" })
+        assertEquals(listOf(PHONE_JINE_ICON_TAG), homeNode.visibleSubtree()
+            .filter { it.isClickable }.map { it.viewIdResourceName }.toList())
+        val home = homeNode.bounds()
         val icon = node(PHONE_JINE_ICON_TAG).bounds()
-        val tile = (72 * instrumentation.targetContext.resources.displayMetrics.density).roundToInt()
-        val screen = checkNotNull(automation.takeScreenshot())
-        val image = screen.copy(Bitmap.Config.ARGB_8888, false)
-        screen.recycle()
-        try {
+        val tile = (72 * density).roundToInt()
+        val clockTop = node(PHONE_CLOCK_TAG).bounds().top
+        val topBand = minOf(tile, clockTop - home.top, home.height() - tile)
+        val gutter = (16 * density).roundToInt()
+        assertTrue(topBand > 0)
+        withScreenshot { image ->
             val colors = mutableSetOf<Int>()
-            for (dy in 0 until tile step 9) {
+            for (dy in 0 until topBand step 9) {
                 for (dx in 0 until tile step 9) {
                     val x = home.left + dx
-                    val y = home.bottom - 2 * tile + dy
+                    val y = home.top + dy
                     val color = image.getPixel(x, y)
                     colors.add(color)
                     assertEquals(color, image.getPixel(x + tile, y))
-                    assertEquals(color, image.getPixel(x, y + tile))
+                    if (dx < gutter) assertEquals(color, image.getPixel(x, y + tile))
                 }
             }
             assertTrue(colors.size > 2)
@@ -163,11 +237,9 @@ class PhoneNavigationTest {
                     Color.green(color) > 153 && Color.red(color) < 51
                 }
             })
-        } finally {
-            image.recycle()
         }
         openJine()
-        awaitNode("Close JINE") { it.contentDescription?.toString() == "Close JINE" }
+        assertCloseControl("Close JINE")
     }
 
     @Test
@@ -304,6 +376,56 @@ class PhoneNavigationTest {
     private fun openJine() = node(PHONE_JINE_ICON_TAG).click()
     private fun text(label: String) = awaitNode(label) { it.text?.toString() == label }
 
+    private fun assertCloseControl(label: String): AccessibilityNodeInfo {
+        val close = node(JINE_CLOSE_TAG)
+        val history = node(CHAT_HISTORY_TAG).bounds()
+        val chat = node(PHONE_JINE_SCREEN_TAG)
+        val header = chat.visibleSubtree().filter { it.bounds().bottom <= history.top }.toList()
+        val descriptions = header.map { it.contentDescription?.toString() }
+        assertTrue(descriptions.none { it in listOf("Minimizar", "Maximizar", "Minimize", "Maximize") })
+        assertEquals(1, descriptions.count { it == label })
+        assertEquals(label, close.contentDescription.toString())
+        assertTrue(close.isClickable)
+        assertEquals(JINE_CLOSE_TAG, header.single { it.isClickable }.viewIdResourceName)
+        val target = close.bounds()
+        val touchSize = (48 * density).roundToInt()
+        assertEquals(touchSize, target.width())
+        assertEquals(touchSize, target.height())
+        assertTrue(target.bottom <= history.top)
+        return close
+    }
+
+    private fun insetRegions(window: Rect, insets: Insets) = listOf(
+        Rect(window.left, window.top, window.left + insets.left, window.bottom),
+        Rect(window.left, window.top, window.right, window.top + insets.top),
+        Rect(window.right - insets.right, window.top, window.right, window.bottom),
+        Rect(window.left, window.bottom - insets.bottom, window.right, window.bottom)
+    ).filterNot { it.isEmpty }
+
+    private fun assertPastelBars(bars: List<Rect>) = withScreenshot { image ->
+        val pastel = Color.rgb(234, 200, 237)
+        for (bar in bars) {
+            val samples = (1..5).flatMap { row ->
+                (1..7).map { column ->
+                    image.getPixel(bar.left + bar.width() * column / 8, bar.top + bar.height() * row / 6)
+                }
+            }
+            assertTrue("Expected pastel behind the Android indicators in $bar",
+                samples.count { it == pastel } >= samples.size * 3 / 4)
+        }
+    }
+
+    private fun withScreenshot(check: (Bitmap) -> Unit) {
+        val screen = checkNotNull(automation.takeScreenshot())
+        val image = screen.copy(Bitmap.Config.ARGB_8888, false)
+        screen.recycle()
+        try {
+            check(image)
+        } finally {
+            image.recycle()
+        }
+    }
+
     private fun AccessibilityNodeInfo.click() {
         val target = if (isClickable) this else requireNotNull(parent)
         assertTrue(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -323,15 +445,14 @@ class PhoneNavigationTest {
 
     private fun find(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) automation.clearCache()
-        return automation.rootInActiveWindow?.findVisible(matches)
+        return automation.rootInActiveWindow?.visibleSubtree()?.firstOrNull(matches)
     }
 
-    private fun AccessibilityNodeInfo.findVisible(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
-        if (isVisibleToUser && matches(this)) return this
+    private fun AccessibilityNodeInfo.visibleSubtree(): Sequence<AccessibilityNodeInfo> = sequence {
+        if (isVisibleToUser) yield(this@visibleSubtree)
         for (index in 0 until childCount) {
-            getChild(index)?.findVisible(matches)?.let { return it }
+            getChild(index)?.let { yieldAll(it.visibleSubtree()) }
         }
-        return null
     }
 
     private fun withPhone(test: (PhoneFixture) -> Unit) {

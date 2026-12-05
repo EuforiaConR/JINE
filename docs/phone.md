@@ -8,19 +8,23 @@ El estado guardable separado por destino conserva la posición del historial y e
 
 Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestionando los lotes, mensajes, recibos y preguntas narrativas. Una recreación por configuración restaura el destino y su estado visual, y retiene los ViewModels de la Activity. El historial pertenece a la sesión en memoria.
 
-## Reloj, texturas y launcher
+## Escritorio, barras y cabecera
 
-Inicio toma la fecha y hora del dispositivo con `ZonedDateTime`. La misma lectura alimenta ambos relojes. Se toma una muestra al entrar, al reanudar y en cada límite de minuto mientras Inicio está visible. El formato de 24 horas es `HH:mm`. La fecha sigue el idioma de JINE, con español por defecto e inglés cuando el host lo solicita. Para probarlo se puede inyectar una fuente de tiempo en `PchanSimulatorApp`.
+Inicio muestra un solo reloj propio, con la hora del dispositivo en formato `HH:mm`. Se toma una muestra de `ZonedDateTime` al entrar, al reanudar y en cada límite de minuto mientras Inicio está visible. El reloj y la fecha usan Zpix a 46 y 15 sp respectivamente. La fecha sigue el idioma de JINE, con español por defecto e inglés cuando el host lo solicita. Para probarlo, se puede inyectar una fuente de tiempo en `PchanSimulatorApp`.
 
-El contenedor raíz aplica los insets seguros de Android. El contenido de Inicio puede desplazarse en ventanas de poca altura. La barra superior mide al menos 30 dp. El reloj principal y la fecha usan Zpix a 46 y 15 sp respectivamente. Un único botón accesible agrupa el icono y la etiqueta de JINE. La X del chat conserva el dibujo de 20 dp y usa un área táctil de 48 dp con etiqueta en español e inglés.
+El fondo de corazones permanece fijo desde el inicio del área segura. El reloj, la fecha y la cuadrícula comparten el mismo desplazamiento vertical para adaptarse a ventanas de poca altura. `PhoneAppGrid` distribuye los accesos de izquierda a derecha en tres celdas iguales por fila. Cada acceso agrupa el icono y la etiqueta en un botón accesible. JINE ocupa la primera celda y los huecos al final de una fila quedan vacíos. En ventanas estrechas el icono se reduce de forma cuadrada si su celda mide menos de 64 dp.
+
+`MainActivity` activa edge-to-edge y pide a Android indicadores oscuros. El contenedor raíz pinta rosa pastel `#EAC8ED` detrás de las barras de estado y navegación, incluidas las zonas laterales cuando corresponden. Luego aplica los insets seguros al contenido de Inicio, JINE y las demos. JINE conserva su fondo interior y su marco. La cabecera muestra el icono de ventana, el título y una sola X de 20 dp con un área táctil de 48 dp y etiqueta en español e inglés.
+
+## Texturas y launcher
 
 | Asset | Uso |
 | --- | --- |
-| `textures/backgrounds/phone_bg.png` | Mosaico de 72 dp, dibujado con `PixelTiledImage` y sin interpolación. |
+| `textures/backgrounds/phone_bg.png` | Mosaico fijo de 72 dp a escala `1f`, dibujado con `PixelTiledImage` y sin interpolación. |
 | `textures/ui/app_jine_icon.png` | Acceso verde de JINE de 64 dp, dibujado con `PixelImage`. |
 | `textures/ui/icon_app.png` | Original de 51 × 51 px para el icono Android de Pchan Simulator. |
 
-Los iconos Android legacy se generaron a 48, 72, 96, 144 y 192 px. El foreground adaptativo centra el arte en un cuadrado de 46 dp dentro de una capa de 108 dp, sobre un fondo pastel. El escalado usa vecino más cercano.
+Android usa los recursos de launcher actualizados en `56784f6`, con variantes clásicas, adaptativas y una capa monocromática para los iconos temáticos.
 
 ## Audio
 
@@ -35,4 +39,4 @@ Los efectos del chat se conectan al componer JINE. Al reabrir JINE, los mensajes
 .\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-Para la revisión visual, abre la app en un teléfono estrecho y en uno habitual. Comprueba Inicio en vertical y horizontal, usando gestos y los tres botones de Android. Abre JINE por el icono y vuelve con la X y Atrás. Prueba el regreso durante un lote de stickers y durante una pregunta narrativa. Comprueba que la música continúa al navegar dentro del simulador y reanuda al volver del fondo de Android.
+Para la revisión visual, compara Inicio y JINE en vertical y horizontal, con los temas claro y oscuro de Android y con gestos y tres botones. Comprueba las barras rosas, la legibilidad de sus indicadores y la posición del contenido en la zona segura. Abre JINE por el icono y vuelve con la X y Atrás. Prueba el regreso durante un lote de stickers y durante una pregunta narrativa. Comprueba que la música continúa al navegar dentro del simulador y reanuda al volver del fondo de Android.

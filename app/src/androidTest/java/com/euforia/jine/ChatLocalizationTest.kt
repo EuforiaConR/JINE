@@ -141,7 +141,7 @@ class ChatLocalizationTest {
             awaitNode("p-chaaaan!!")
             awaitNode("¿Estás ahí?")
             awaitNode("Tengo muchas cosas que contarte hoy. Espero que podamos hablar un rato.")
-            awaitNode("Minimizar")
+            awaitNode("Icono de JINE")
             assertEquals(previewIds, visibleMessageIds())
 
             val spanish = JineLanguageManager().load(context, "es")
@@ -161,7 +161,7 @@ class ChatLocalizationTest {
             scenario.onActivity { requestedLanguage.value = JineLanguageManager.ENGLISH }
 
             awaitNode("Are you there?")
-            awaitNode("Minimize")
+            awaitNode("JINE icon")
             instrumentation.uiAutomation.waitForIdle(250, 5_000)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 // Read the current semantics tree after the locale change, including off-focus cells.
@@ -279,7 +279,7 @@ class ChatLocalizationTest {
             assertNull(findVisibleNode { it.text?.toString() == "Leído" })
 
             scenario.onActivity { language.value = "en" }
-            awaitNode("Minimize")
+            awaitNode("JINE icon")
             sentIds.drop(3).take(3).forEach { awaitMessage("Okay", it) }
             awaitMessage("Love forever", sentIds.last())
             assertEquals(sentIds, chat.messageIds())
@@ -344,7 +344,7 @@ class ChatLocalizationTest {
                 assertEquals(listOf("love", "gomen", "ok"), sends)
                 language.value = "en"
             }
-            awaitNode("Minimize")
+            awaitNode("JINE icon")
             awaitMessage("Love forever", "timed-1")
             awaitMessage("Read", "timed-1")
             awaitMessage("Sorry", "timed-3")
@@ -440,7 +440,7 @@ class ChatLocalizationTest {
             assertEquals(anchorBounds, awaitInReadingArea(anchorId))
 
             scenario.onActivity { language.value = "en" }
-            awaitNode("Minimize")
+            awaitNode("JINE icon")
             assertEquals(beforeRecreation, chat.uiState.value)
             val translatedAnchor = awaitInReadingArea(anchorId)
             advanceChat(scenario, scheduler, 500)

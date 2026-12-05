@@ -50,32 +50,10 @@ fun ChatHeader(
             modifier = Modifier.weight(1f)
         )
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(
-                2.dp * JINE_UI_SCALE
-            ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PixelImage(
-                path = JineAssets.Ui.BUTTON_MINIMIZE,
-                modifier = Modifier.size(iconSize),
-                contentDescription = localizedStringResource(R.string.chat_window_minimize)
-            )
-
-            PixelImage(
-                path = JineAssets.Ui.BUTTON_MAXIMIZE,
-                modifier = Modifier.size(iconSize),
-                contentDescription = localizedStringResource(R.string.chat_window_maximize)
-            )
-
-            PixelImage(
-                path = JineAssets.Ui.BUTTON_CLOSE,
-                // Keep the adjacent decorative control outside the close button's 48 dp target.
-                modifier = Modifier
-                    .padding(start = if (closeActionAvailable) 6.dp * JINE_UI_SCALE else 0.dp)
-                    .size(iconSize),
-                contentDescription = if (closeActionAvailable) null else localizedStringResource(R.string.chat_window_close)
-            )
-        }
+        PixelImage(
+            path = JineAssets.Ui.BUTTON_CLOSE,
+            modifier = Modifier.size(iconSize),
+            contentDescription = if (closeActionAvailable) null else localizedStringResource(R.string.chat_window_close)
+        )
     }
 }
