@@ -21,3 +21,10 @@ val JineChatBackground = Color(0xFFEE97ED)
 val JineWindowOuter = Color(0xFFE9F5F6)
 val JineStickerOverlay = Color(0xFFAA9DCE)
 internal const val JINE_PANEL_OVERLAY_ALPHA = 0.45f
+
+internal val PixelControlSurface = Color(0xFFFAF0FC)
+internal val PixelSliderTrack = Color(0xFFF1D3F6)
+internal val PixelSliderProgress = Color(0xFFE597E5)
+internal val PixelSelectionBox = Color(0xFFBFE1EF)
+internal val PixelDividerColor = Color(0xFFD7BCE8)
+internal val PixelDisabledText = Color(0xFF766583)

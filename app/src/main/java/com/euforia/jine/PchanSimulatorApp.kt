@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.localization.JineLanguageManager
 import com.euforia.jine.ui.screens.ChatViewModel
-import com.euforia.jine.ui.screens.PhoneHomeScreen
 import com.euforia.jine.ui.theme.JineWindowOuter
 import java.time.ZonedDateTime
 
@@ -46,7 +45,7 @@ internal fun PchanSimulatorApp(
         Box(Modifier.fillMaxSize().background(JineWindowOuter)) {
             screens.SaveableStateProvider(destination.name) {
                 when (destination) {
-                    PhoneDestination.HOME -> PhoneHomeScreen(language, now) { destination = PhoneDestination.JINE }
+                    PhoneDestination.HOME -> PhoneDesktop(language, now) { destination = PhoneDestination.JINE }
                     PhoneDestination.JINE -> Box(Modifier.fillMaxSize().semantics { testTag = PHONE_JINE_SCREEN_TAG }) {
                         JineApp(chat, audioHost = audioHost, language = language, onClose = goHome)
                     }

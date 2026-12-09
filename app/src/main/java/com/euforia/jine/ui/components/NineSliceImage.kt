@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -27,7 +29,8 @@ fun NineSliceImage(
     slices: NineSliceInsets,
     modifier: Modifier = Modifier,
     scale: Float = 1f,
-    tint: Color? = null
+    tint: Color? = null,
+    edgePeriod: Int? = null
 ) {
     val bitmap = rememberAssetTexture(path)
 
@@ -45,6 +48,7 @@ fun NineSliceImage(
     require(scale.isFinite() && scale > 0f) {
         "Invalid Nine-Slice scale"
     }
+    require(edgePeriod == null || edgePeriod > 0) { "Invalid Nine-Slice edge period" }
 
     val colorFilter = tint?.let {
         ColorFilter.tint(it)
@@ -129,27 +133,36 @@ fun NineSliceImage(
                     continue
                 }
 
-                drawImage(
-                    image = bitmap,
-                    srcOffset = IntOffset(
-                        srcX[column],
-                        srcY[row]
-                    ),
-                    srcSize = IntSize(
-                        srcWidth,
-                        srcHeight
-                    ),
-                    dstOffset = IntOffset(
-                        dstX[column],
-                        dstY[row]
-                    ),
-                    dstSize = IntSize(
-                        dstWidth,
-                        dstHeight
-                    ),
-                    colorFilter = colorFilter,
-                    filterQuality = FilterQuality.None
-                )
+                val repeatX = edgePeriod != null && row != 1 && column == 1
+                val repeatY = edgePeriod != null && column != 1 && row == 1
+                val sourceW = if (repeatX) minOf(checkNotNull(edgePeriod), srcWidth) else srcWidth
+                val sourceH = if (repeatY) minOf(checkNotNull(edgePeriod), srcHeight) else srcHeight
+                val tileW = if (repeatX) (sourceW * pixelScale).roundToInt().coerceAtLeast(1) else dstWidth
+                val tileH = if (repeatY) (sourceH * pixelScale).roundToInt().coerceAtLeast(1) else dstHeight
+                val drawRegion: DrawScope.() -> Unit = {
+                    for (y in dstY[row] until dstY[row + 1] step tileH) {
+                        for (x in dstX[column] until dstX[column + 1] step tileW) {
+                            drawImage(
+                                image = bitmap,
+                                srcOffset = IntOffset(srcX[column], srcY[row]),
+                                srcSize = IntSize(sourceW, sourceH),
+                                dstOffset = IntOffset(x, y),
+                                dstSize = IntSize(tileW, tileH),
+                                colorFilter = colorFilter,
+                                filterQuality = FilterQuality.None
+                            )
+                        }
+                    }
+                }
+                if (repeatX || repeatY) {
+                    clipRect(
+                        dstX[column].toFloat(), dstY[row].toFloat(),
+                        dstX[column + 1].toFloat(), dstY[row + 1].toFloat(),
+                        block = drawRegion
+                    )
+                } else {
+                    drawRegion()
+                }
             }
         }
     }

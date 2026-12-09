@@ -45,7 +45,12 @@ internal const val PHONE_DATE_TAG = "phone-date"
 internal const val PHONE_JINE_ICON_TAG = "phone-app-jine"
 
 @Composable
-internal fun PhoneHomeScreen(language: String, now: () -> ZonedDateTime, onOpenJine: () -> Unit) {
+internal fun PhoneHomeScreen(
+    language: String,
+    now: () -> ZonedDateTime,
+    extraContent: @Composable () -> Unit = {},
+    onOpenJine: () -> Unit
+) {
     val currentTime = rememberPhoneTime(now)
     val clock = remember(currentTime, language) { formatPhoneClock(currentTime, language) }
     ProvideLocalizedResources(language) {
@@ -71,6 +76,7 @@ internal fun PhoneHomeScreen(language: String, now: () -> ZonedDateTime, onOpenJ
                 PhoneAppGrid(
                     listOf(PhoneAppShortcut(PHONE_JINE_ICON_TAG, JineAssets.Ui.APP_ICON, R.string.jine_name, onOpenJine))
                 )
+                extraContent()
             }
         }
     }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pixel_demo_entry">Debug · Components</string>
+    <string name="pixel_demo_title">Component gallery</string>
+    <string name="pixel_demo_close">Close component gallery</string>
+    <string name="pixel_demo_count">Presses: %1$d</string>
+    <string name="pixel_demo_long_button">Button with a label that wraps over several lines</string>
+    <string name="pixel_demo_disabled">Disabled</string>
+    <string name="pixel_demo_button_help">Try the pointer, Tab or holding down the button.</string>
+    <string name="pixel_demo_slider">Sample level</string>
+    <string name="pixel_demo_check_first">First checkbox</string>
+    <string name="pixel_demo_check_second">Second checkbox</string>
+    <string name="pixel_demo_radio">Sample exclusive selection</string>
+    <string name="pixel_demo_settings">Control Panel icon</string>
+</resources>

@@ -209,7 +209,7 @@ class PhoneNavigationTest {
 
         val homeNode = node(PHONE_HOME_TAG)
         assertEquals(1, homeNode.visibleSubtree().count { it.text?.toString() == "00:00" })
-        assertEquals(listOf(PHONE_JINE_ICON_TAG), homeNode.visibleSubtree()
+        assertEquals(listOf(PHONE_JINE_ICON_TAG, PIXEL_DEMO_ENTRY_TAG), homeNode.visibleSubtree()
             .filter { it.isClickable }.map { it.viewIdResourceName }.toList())
         val home = homeNode.bounds()
         val icon = node(PHONE_JINE_ICON_TAG).bounds()

@@ -6,6 +6,8 @@
 
 El estado guardable separado por destino conserva la posición del historial y el seguimiento del final al reabrir JINE. En debug, otro estado guardable conserva el chat real al alternar con la galería de Ame. Atrás, la X y «Volver al chat» cierran primero la galería. Los dos botones narrativos y la galería de Ame se muestran en la variante debug.
 
+El escritorio de Debug también ofrece **Debug · Componentes**, debajo de la cuadrícula. Su X y Atrás vuelven al escritorio. La galería y JINE comparten el marco visual y mantienen sus propios controles. [Componentes pixel art](pixel-components.md)
+
 Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestionando los lotes, mensajes, recibos y preguntas narrativas. Una recreación por configuración restaura el destino y su estado visual, y retiene los ViewModels de la Activity. El historial pertenece a la sesión en memoria.
 
 ## Escritorio, barras y cabecera

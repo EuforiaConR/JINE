@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pixel_demo_entry">Debug · Componentes</string>
+    <string name="pixel_demo_title">Galería de componentes</string>
+    <string name="pixel_demo_close">Cerrar galería de componentes</string>
+    <string name="pixel_demo_count">Pulsaciones: %1$d</string>
+    <string name="pixel_demo_long_button">Botón con una etiqueta de varias líneas</string>
+    <string name="pixel_demo_disabled">Desactivado</string>
+    <string name="pixel_demo_button_help">Prueba el puntero, Tab o una pulsación larga.</string>
+    <string name="pixel_demo_slider">Nivel de muestra</string>
+    <string name="pixel_demo_check_first">Primera casilla</string>
+    <string name="pixel_demo_check_second">Segunda casilla</string>
+    <string name="pixel_demo_radio">Selección exclusiva de muestra</string>
+    <string name="pixel_demo_settings">Icono del Panel de control</string>
+</resources>
