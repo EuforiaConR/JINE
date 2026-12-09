@@ -31,6 +31,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.euforia.jine.core.assets.JineAssets
+import com.euforia.jine.core.settings.PhoneSettingsViewModel
 import com.euforia.jine.ui.components.JINE_CLOSE_TAG
 import com.euforia.jine.ui.components.PIXEL_BUTTON_FOCUS_PERIOD
 import com.euforia.jine.ui.components.PixelButton
@@ -155,24 +156,28 @@ class PixelComponentsTest {
         var finishes = 0
         withFixture({
             Column {
-                PixelSlider(value.floatValue, { value.floatValue = it; emitted.add(it) },
-                    Modifier.width(112.dp).testTag("slider"), onValueChangeFinished = { finishes++ })
+                Box(Modifier.width(112.dp).testTag("slider-frame")) {
+                    PixelSlider(value.floatValue, { value.floatValue = it; emitted.add(it) },
+                        Modifier.testTag("slider"), onValueChangeFinished = { finishes++ })
+                }
                 PixelSlider(0.4f, { emitted.add(it) }, Modifier.width(112.dp).testTag("blocked"), enabled = false)
             }
         }) { scenario ->
             expectProgress("slider", 0f)
+            assertFullSizeThumbAtEndpoint(node("slider-frame").bounds(), atStart = true)
             scenario.onActivity { value.floatValue = 0.6f }
             expectProgress("slider", 0.6f)
             scenario.onActivity { value.floatValue = 1f }
             expectProgress("slider", 1f)
+            assertFullSizeThumbAtEndpoint(node("slider-frame").bounds(), atStart = false)
             scenario.onActivity { value.floatValue = Float.NaN }
             expectProgress("slider", 0f)
             assertTrue(node("slider").performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
                 Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.75f) }))
             expectProgress("slider", 0.75f)
 
-            val slider = node("slider").bounds()
-            assertTrue(slider.height() >= px(48))
+            assertTrue(node("slider").bounds().height() >= px(48))
+            val slider = node("slider-frame").bounds()
             tap(Rect(slider.left + 1, slider.top, slider.left + 3, slider.bottom))
             expectProgress("slider", 0f)
             val start = SystemClock.uptimeMillis()
@@ -290,12 +295,25 @@ class PixelComponentsTest {
     fun debugGalleryReturnsByCloseAndBackAndKeepsTheRealChatUntouched() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var chat: ChatViewModel
-            scenario.onActivity { chat = ViewModelProvider(it)[ChatViewModel::class.java] }
+            lateinit var settings: PhoneSettingsViewModel
+            scenario.onActivity {
+                val provider = ViewModelProvider(it)
+                chat = provider[ChatViewModel::class.java]
+                settings = provider[PhoneSettingsViewModel::class.java]
+            }
             val baseline = chat.uiState.value
+            val preferences = settings.uiState.value
             click(node(PIXEL_DEMO_ENTRY_TAG))
             node(PIXEL_DEMO_TAG)
             click(node("demo-button"))
             awaitNode { it.text?.toString() == "Pulsaciones: 1" }
+            assertTrue(node("demo-slider").performAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
+                Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.2f) }
+            ))
+            expectProgress("demo-slider", 0.2f)
+            click(node("demo-radio-en"))
+            assertChecked("demo-radio-en", true)
             val close = node(PIXEL_DEMO_CLOSE_TAG)
             assertEquals("Cerrar galería de componentes", close.contentDescription.toString())
             click(close)
@@ -309,6 +327,7 @@ class PixelComponentsTest {
             scenario.onActivity {
                 assertSame(chat, ViewModelProvider(it)[ChatViewModel::class.java])
                 assertEquals(baseline, chat.uiState.value)
+                assertEquals(preferences, settings.uiState.value)
             }
         }
     }
@@ -332,6 +351,26 @@ class PixelComponentsTest {
 
     private fun expectProgress(tag: String, value: Float) {
         awaitNode { it.viewIdResourceName == tag && it.rangeInfo?.current == value }
+    }
+
+    private fun assertFullSizeThumbAtEndpoint(bounds: Rect, atStart: Boolean) {
+        val expectedLeft = if (atStart) bounds.left + px(4) else bounds.right - px(36)
+        val colors = setOf(Color.rgb(143, 145, 145), Color.rgb(121, 108, 144))
+        var measured = IntRange.EMPTY
+        try {
+            await("the 40 dp thumb draws both edges within the slider at its endpoint") {
+                withImage { image ->
+                    val edges = (bounds.left until bounds.right).filter { x ->
+                        (bounds.centerY() - px(8)..bounds.centerY() + px(8)).any { y -> image.getPixel(x, y) in colors }
+                    }
+                    if (edges.isNotEmpty()) measured = edges.first()..edges.last()
+                    edges.isNotEmpty() && kotlin.math.abs(measured.first - expectedLeft) <= 2 &&
+                        kotlin.math.abs(measured.last - measured.first + 1 - px(32)) <= 2
+                }
+            }
+        } catch (failure: AssertionError) {
+            throw AssertionError("Thumb edge pixels $measured, expected at $expectedLeft with width ${px(32)} in $bounds", failure)
+        }
     }
 
     private fun click(node: AccessibilityNodeInfo) {

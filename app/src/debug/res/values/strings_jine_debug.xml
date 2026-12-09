@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_stream_demo">Debug · Demo narrativa</string>
+    <string name="debug_stream_loading">Debug · Cargando demo…</string>
+    <string name="debug_stream_retry">Debug · Error al cargar la demo. Reintentar</string>
+    <string name="debug_sticker_dialogue_demo">Debug · Narrativa con stickers</string>
+    <string name="debug_sticker_dialogue_loading">Debug · Cargando narrativa con stickers…</string>
+    <string name="debug_sticker_dialogue_retry">Debug · Error en narrativa con stickers. Reintentar</string>
+    <string name="debug_ame_stickers_demo">Debug · Stickers de Ame</string>
+    <string name="debug_ame_catalog_error">No se pudo cargar el catálogo de Ame.</string>
+    <string name="debug_ame_add_sticker">Añadir sticker de Ame</string>
+    <string name="debug_ame_back">Volver al chat</string>
+</resources>

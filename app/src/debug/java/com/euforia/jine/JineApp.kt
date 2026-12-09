@@ -24,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.euforia.jine.core.assets.JineAssets
 import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.localization.JineLanguageManager
+import com.euforia.jine.core.localization.ProvideLocalizedResources
+import com.euforia.jine.core.localization.localizedStringResource
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.repository.DialogueContentException
 import com.euforia.jine.data.repository.DialogueRepository
@@ -54,44 +56,46 @@ internal fun JineApp(
     val stickerDialogue by rememberDebugDialogue(context, stickerAttempt, loadStickerDialogue)
 
     if (showAmeDemo) {
-        AmeStickerDemo(catalogs, audioHost, onClose = { showAmeDemo = false })
+        AmeStickerDemo(catalogs, audioHost, initialLanguage = language, onClose = { showAmeDemo = false })
         return
     }
 
     val chatState by chat.uiState.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Box(Modifier.weight(1f)) {
-            chatScreenState.SaveableStateProvider("real-chat") {
-                ChatScreen(chat, language = language, audioHost = audioHost, catalogs = catalogs, onClose = onClose)
+    ProvideLocalizedResources(language) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Box(Modifier.weight(1f)) {
+                chatScreenState.SaveableStateProvider("real-chat") {
+                    ChatScreen(chat, language = language, audioHost = audioHost, catalogs = catalogs, onClose = onClose)
+                }
             }
-        }
-        Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth()) {
+                DebugDialogueButton(
+                    result = stream,
+                    readyLabel = localizedStringResource(R.string.debug_stream_demo),
+                    loadingLabel = localizedStringResource(R.string.debug_stream_loading),
+                    retryLabel = localizedStringResource(R.string.debug_stream_retry),
+                    onStart = chat::requestDialogue,
+                    onRetry = { streamAttempt++ },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { if (chat.uiState.value.canOpenAmeDemo) showAmeDemo = true },
+                    enabled = chatState.canOpenAmeDemo,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(localizedStringResource(R.string.debug_ame_stickers_demo))
+                }
+            }
             DebugDialogueButton(
-                result = stream,
-                readyLabel = "Debug · Demo narrativa",
-                loadingLabel = "Debug · Cargando demo…",
-                retryLabel = "Debug · Error al cargar la demo. Reintentar",
+                result = stickerDialogue,
+                readyLabel = localizedStringResource(R.string.debug_sticker_dialogue_demo),
+                loadingLabel = localizedStringResource(R.string.debug_sticker_dialogue_loading),
+                retryLabel = localizedStringResource(R.string.debug_sticker_dialogue_retry),
                 onStart = chat::requestDialogue,
-                onRetry = { streamAttempt++ },
-                modifier = Modifier.weight(1f)
+                onRetry = { stickerAttempt++ },
+                modifier = Modifier.fillMaxWidth()
             )
-            TextButton(
-                onClick = { if (chat.uiState.value.canOpenAmeDemo) showAmeDemo = true },
-                enabled = chatState.canOpenAmeDemo,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Debug · Stickers de Ame")
-            }
         }
-        DebugDialogueButton(
-            result = stickerDialogue,
-            readyLabel = "Debug · Narrativa con stickers",
-            loadingLabel = "Debug · Cargando narrativa con stickers…",
-            retryLabel = "Debug · Error en narrativa con stickers. Reintentar",
-            onStart = chat::requestDialogue,
-            onRetry = { stickerAttempt++ },
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 

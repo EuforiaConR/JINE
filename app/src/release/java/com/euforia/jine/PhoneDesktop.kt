@@ -5,6 +5,11 @@ import com.euforia.jine.ui.screens.PhoneHomeScreen
 import java.time.ZonedDateTime
 
 @Composable
-internal fun PhoneDesktop(language: String, now: () -> ZonedDateTime, onOpenJine: () -> Unit) {
-    PhoneHomeScreen(language, now, onOpenJine = onOpenJine)
+internal fun PhoneDesktop(
+    language: String,
+    now: () -> ZonedDateTime,
+    onOpenJine: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    PhoneHomeScreen(language, now, onOpenJine = onOpenJine, onOpenSettings = onOpenSettings)
 }

@@ -54,7 +54,12 @@ internal const val PIXEL_DEMO_TAG = "pixel-components-demo"
 internal const val PIXEL_DEMO_CLOSE_TAG = "pixel-components-close"
 
 @Composable
-internal fun PhoneDesktop(language: String, now: () -> ZonedDateTime, onOpenJine: () -> Unit) {
+internal fun PhoneDesktop(
+    language: String,
+    now: () -> ZonedDateTime,
+    onOpenJine: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     var showDemo by rememberSaveable { mutableStateOf(false) }
     val screens = rememberSaveableStateHolder()
     if (showDemo) {
@@ -73,7 +78,8 @@ internal fun PhoneDesktop(language: String, now: () -> ZonedDateTime, onOpenJine
                         modifier = Modifier.testTag(PIXEL_DEMO_ENTRY_TAG)
                     )
                 },
-                onOpenJine = onOpenJine
+                onOpenJine = onOpenJine,
+                onOpenSettings = onOpenSettings
             )
         }
     }

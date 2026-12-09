@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.localization.JineLanguageManager
+import com.euforia.jine.core.localization.ProvideLocalizedResources
+import com.euforia.jine.core.localization.localizedStringResource
 import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
@@ -33,6 +35,7 @@ import java.util.UUID
 internal fun AmeStickerDemo(
     catalogs: StickerCatalogs,
     audioHost: JineAudioManager.Host?,
+    initialLanguage: String,
     onClose: () -> Unit
 ) {
     val demoId = remember { "ame-demo-${UUID.randomUUID()}" }
@@ -43,46 +46,50 @@ internal fun AmeStickerDemo(
         )
     }
     var messages by remember { mutableStateOf(sampleHistory) }
-    var language by remember { mutableStateOf(JineLanguageManager.DEFAULT_LANGUAGE) }
+    var language by remember(initialLanguage) { mutableStateOf(initialLanguage) }
     val sounds = rememberChatSounds(audioHost) { messages }
     val nextIndex = messages.size - sampleHistory.size
 
     BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Box(Modifier.weight(1f)) {
-            ChatContent(
-                ChatUiState(messages, inputMode = ChatInputMode.Hidden), language, catalogs,
-                sounds = sounds, onClose = onClose
-            )
-        }
-        if (catalogs.ame == null) Text("No se pudo cargar el catálogo de Ame.")
-        TextButton(
-            modifier = Modifier.fillMaxWidth(),
-            enabled = nextIndex < catalogs.ame.orEmpty().size,
-            onClick = {
-                val index = messages.size - sampleHistory.size
-                catalogs.ame?.getOrNull(index)?.let { sticker ->
-                    messages = messages + Message(
-                        id = "$demoId-$index",
-                        sender = MessageSender.AME,
-                        content = MessageContent.Sticker(AME_PACK_ID, sticker.id),
-                        sentAt = System.currentTimeMillis()
-                    )
-                }
+    ProvideLocalizedResources(language) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            Box(Modifier.weight(1f)) {
+                ChatContent(
+                    ChatUiState(messages, inputMode = ChatInputMode.Hidden), language, catalogs,
+                    sounds = sounds, onClose = onClose
+                )
             }
-        ) {
-            Text("Añadir sticker de Ame")
-        }
-        Row(Modifier.fillMaxWidth()) {
-            TextButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("Volver al chat") }
+            if (catalogs.ame == null) Text(localizedStringResource(R.string.debug_ame_catalog_error))
             TextButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = nextIndex < catalogs.ame.orEmpty().size,
                 onClick = {
-                    language = if (language == JineLanguageManager.ENGLISH) JineLanguageManager.DEFAULT_LANGUAGE
-                    else JineLanguageManager.ENGLISH
-                },
-                modifier = Modifier.weight(1f)
+                    val index = messages.size - sampleHistory.size
+                    catalogs.ame?.getOrNull(index)?.let { sticker ->
+                        messages = messages + Message(
+                            id = "$demoId-$index",
+                            sender = MessageSender.AME,
+                            content = MessageContent.Sticker(AME_PACK_ID, sticker.id),
+                            sentAt = System.currentTimeMillis()
+                        )
+                    }
+                }
             ) {
-                Text(if (language == JineLanguageManager.ENGLISH) "Español" else "English")
+                Text(localizedStringResource(R.string.debug_ame_add_sticker))
+            }
+            Row(Modifier.fillMaxWidth()) {
+                TextButton(onClick = onClose, modifier = Modifier.weight(1f)) {
+                    Text(localizedStringResource(R.string.debug_ame_back))
+                }
+                val isEnglish = language == JineLanguageManager.ENGLISH
+                TextButton(
+                    onClick = {
+                        language = if (isEnglish) JineLanguageManager.DEFAULT_LANGUAGE else JineLanguageManager.ENGLISH
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(localizedStringResource(if (isEnglish) R.string.settings_language_es else R.string.settings_language_en))
+                }
             }
         }
     }

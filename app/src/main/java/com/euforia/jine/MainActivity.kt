@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import com.euforia.jine.core.audio.AudioSessionViewModel
+import com.euforia.jine.core.settings.PhoneSettingsViewModel
+import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.ui.screens.ChatViewModel
 
 class MainActivity : ComponentActivity() {
@@ -18,10 +20,12 @@ class MainActivity : ComponentActivity() {
         val lightSystemBars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = lightSystemBars, navigationBarStyle = lightSystemBars)
 
-        val chat = ViewModelProvider(this)[ChatViewModel::class.java]
+        val viewModels = ViewModelProvider(this)
+        val chat = viewModels[ChatViewModel::class.java]
+        val settings = viewModels[PhoneSettingsViewModel::class.java]
         val audioProvider = ViewModelProvider(this, AudioSessionViewModel.factory(applicationContext))
         val audio = audioProvider[AudioSessionViewModel::class.java]
-        val audioHost = audio.bindHost(lifecycle)
-        setContent { PchanSimulatorApp(chat, audioHost = audioHost) }
+        val audioHost = bindPhoneAudio(audio, settings)
+        setContent { PchanSimulatorApp(chat, settings, audioHost = audioHost) }
     }
 }

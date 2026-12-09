@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_app_name">Ajustes</string>
+    <string name="settings_title">Panel de control</string>
+    <string name="settings_close_action">Cerrar Panel de control</string>
+    <string name="settings_audio_section">Sonido</string>
+    <string name="settings_master_volume">Volumen general</string>
+    <string name="settings_music_volume">Música</string>
+    <string name="settings_sfx_volume">Efectos de sonido</string>
+    <string name="settings_language_section">Idioma</string>
+    <string name="settings_language_es" translatable="false">Español</string>
+    <string name="settings_language_en" translatable="false">English</string>
+    <string name="settings_volume_percent" translatable="false">%1$d%%</string>
+</resources>

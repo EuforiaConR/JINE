@@ -810,7 +810,7 @@ class ChatLocalizationTest {
             }
             assertTrue("Missing localized stickers: ${unseen.values}", unseen.isEmpty())
             assertEquals(realState, chat.uiState.value)
-            tap(awaitNode("Volver al chat"))
+            tap(awaitNode("Back to chat"))
             awaitPickerSticker("ok", "De acuerdo")
             awaitMessage("okeeey", "timed-2")
             assertEquals(realState, chat.uiState.value)

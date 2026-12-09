@@ -16,27 +16,30 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.euforia.jine.core.audio.JineAudioManager
-import com.euforia.jine.core.localization.JineLanguageManager
+import com.euforia.jine.core.settings.PhoneSettingsViewModel
 import com.euforia.jine.ui.screens.ChatViewModel
+import com.euforia.jine.ui.screens.SettingsScreen
 import com.euforia.jine.ui.theme.JineWindowOuter
 import java.time.ZonedDateTime
 
-private enum class PhoneDestination { HOME, JINE }
+private enum class PhoneDestination { HOME, JINE, SETTINGS }
 
 internal const val PHONE_JINE_SCREEN_TAG = "phone-jine-screen"
 
 @Composable
 internal fun PchanSimulatorApp(
     chat: ChatViewModel,
+    settings: PhoneSettingsViewModel,
     audioHost: JineAudioManager.Host? = null,
-    language: String = JineLanguageManager.DEFAULT_LANGUAGE,
     now: () -> ZonedDateTime = ZonedDateTime::now
 ) {
     var destination by rememberSaveable { mutableStateOf(PhoneDestination.HOME) }
     val screens = rememberSaveableStateHolder()
+    val preferences by settings.uiState.collectAsStateWithLifecycle()
     val goHome = { destination = PhoneDestination.HOME }
-    BackHandler(enabled = destination == PhoneDestination.JINE, onBack = goHome)
+    BackHandler(enabled = destination != PhoneDestination.HOME, onBack = goHome)
 
     Box(
         Modifier.fillMaxSize().background(colorResource(R.color.phone_system_bars)).safeDrawingPadding()
@@ -45,10 +48,22 @@ internal fun PchanSimulatorApp(
         Box(Modifier.fillMaxSize().background(JineWindowOuter)) {
             screens.SaveableStateProvider(destination.name) {
                 when (destination) {
-                    PhoneDestination.HOME -> PhoneDesktop(language, now) { destination = PhoneDestination.JINE }
+                    PhoneDestination.HOME -> PhoneDesktop(
+                        preferences.language, now,
+                        onOpenJine = { destination = PhoneDestination.JINE },
+                        onOpenSettings = { destination = PhoneDestination.SETTINGS }
+                    )
                     PhoneDestination.JINE -> Box(Modifier.fillMaxSize().semantics { testTag = PHONE_JINE_SCREEN_TAG }) {
-                        JineApp(chat, audioHost = audioHost, language = language, onClose = goHome)
+                        JineApp(chat, audioHost = audioHost, language = preferences.language, onClose = goHome)
                     }
+                    PhoneDestination.SETTINGS -> SettingsScreen(
+                        settings = preferences,
+                        onMasterVolume = settings::setMasterVolume,
+                        onMusicVolume = settings::setMusicVolume,
+                        onEffectsVolume = settings::setEffectsVolume,
+                        onLanguage = settings::setLanguage,
+                        onClose = goHome
+                    )
                 }
             }
         }

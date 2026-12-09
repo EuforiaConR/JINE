@@ -2,7 +2,7 @@
 
 ## Navegación y estado
 
-`MainActivity` es propietaria de `ChatViewModel` y `AudioSessionViewModel`. El simulador abre en Inicio en una nueva sesión. `PchanSimulatorApp` muestra Inicio o JINE según el destino guardado en Compose. Pulsar el icono cambia el destino una sola vez. La X y Atrás vuelven a Inicio desde JINE. En Inicio, Atrás se delega al sistema.
+`MainActivity` es propietaria de `ChatViewModel`, `AudioSessionViewModel` y `PhoneSettingsViewModel`. El simulador abre en Inicio en una nueva sesión. `PchanSimulatorApp` muestra Inicio, JINE o Ajustes según el destino guardado en Compose. La X y Atrás vuelven a Inicio desde cualquiera de las dos aplicaciones internas. En Inicio, Atrás se delega al sistema. [Panel de control](settings.md)
 
 El estado guardable separado por destino conserva la posición del historial y el seguimiento del final al reabrir JINE. En debug, otro estado guardable conserva el chat real al alternar con la galería de Ame. Atrás, la X y «Volver al chat» cierran primero la galería. Los dos botones narrativos y la galería de Ame se muestran en la variante debug.
 
@@ -14,7 +14,7 @@ Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestiona
 
 Inicio muestra un solo reloj propio, con la hora del dispositivo en formato `HH:mm`. Se toma una muestra de `ZonedDateTime` al entrar, al reanudar y en cada límite de minuto mientras Inicio está visible. El reloj y la fecha usan Zpix a 46 y 15 sp respectivamente. La fecha sigue el idioma de JINE, con español por defecto e inglés cuando el host lo solicita. Para probarlo, se puede inyectar una fuente de tiempo en `PchanSimulatorApp`.
 
-El fondo de corazones permanece fijo desde el inicio del área segura. El reloj, la fecha y la cuadrícula comparten el mismo desplazamiento vertical para adaptarse a ventanas de poca altura. `PhoneAppGrid` distribuye los accesos de izquierda a derecha en tres celdas iguales por fila. Cada acceso agrupa el icono y la etiqueta en un botón accesible. JINE ocupa la primera celda y los huecos al final de una fila quedan vacíos. En ventanas estrechas el icono se reduce de forma cuadrada si su celda mide menos de 64 dp.
+El fondo de corazones permanece fijo desde el inicio del área segura. El reloj, la fecha y la cuadrícula comparten el mismo desplazamiento vertical para adaptarse a ventanas de poca altura. `PhoneAppGrid` distribuye los accesos de izquierda a derecha en tres celdas iguales por fila. Cada acceso agrupa el icono y la etiqueta en un botón accesible. JINE y Ajustes ocupan las dos primeras celdas. En ventanas estrechas cada icono se reduce de forma cuadrada si su celda mide menos de 64 dp.
 
 `MainActivity` activa edge-to-edge y pide a Android indicadores oscuros. El contenedor raíz pinta rosa pastel `#EAC8ED` detrás de las barras de estado y navegación, incluidas las zonas laterales cuando corresponden. Luego aplica los insets seguros al contenido de Inicio, JINE y las demos. JINE conserva su fondo interior y su marco. La cabecera muestra el icono de ventana, el título y una sola X de 20 dp con un área táctil de 48 dp y etiqueta en español e inglés.
 
@@ -24,6 +24,7 @@ El fondo de corazones permanece fijo desde el inicio del área segura. El reloj,
 | --- | --- |
 | `textures/backgrounds/phone_bg.png` | Mosaico fijo de 72 dp a escala `1f`, dibujado con `PixelTiledImage` y sin interpolación. |
 | `textures/ui/app_jine_icon.png` | Acceso verde de JINE de 64 dp, dibujado con `PixelImage`. |
+| `textures/ui/icon_settings.png` | Acceso de Ajustes de 64 dp, dibujado con `PixelImage`. |
 | `textures/ui/icon_app.png` | Original de 51 × 51 px para el icono Android de Pchan Simulator. |
 
 Android usa los recursos de launcher actualizados en `56784f6`, con variantes clásicas, adaptativas y una capa monocromática para los iconos temáticos.

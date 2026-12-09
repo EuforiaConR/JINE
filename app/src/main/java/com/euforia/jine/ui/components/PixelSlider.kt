@@ -54,7 +54,7 @@ fun PixelSlider(
             Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
                 PixelImage(
                     JineAssets.Ui.SLIDER_THUMB,
-                    Modifier.width(20.dp).aspectRatio(40f / 38f)
+                    Modifier.width(40.dp).aspectRatio(40f / 38f)
                         .alpha(if (enabled) 1f else 0.48f).then(focusRing)
                 )
             }

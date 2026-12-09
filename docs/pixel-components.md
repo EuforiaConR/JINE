@@ -23,7 +23,7 @@ PixelWindow(
 | Componente | Contrato y aspecto inicial |
 | --- | --- |
 | `PixelButton(text, onClick, modifier, enabled)` | Dibujo de al menos 40 dp, objetivo táctil de 48 dp y texto Zpix de 14 sp con salto de línea. La interacción elige el asset según esta prioridad: desactivado, pulsado, puntero encima o foco, normal. |
-| `PixelSlider(value, onValueChange, modifier, enabled, onValueChangeFinished)` | Valor continuo de 0 a 1. Los valores finitos se limitan a ese intervalo, y NaN y los infinitos se muestran en 0. El Slider de Compose se encarga del toque, arrastre, teclado y ajuste accesible. El carril mide 3 dp, el tramo activo 12 dp y el indicador 20 × 19 dp dentro de una altura interactiva de 48 dp. La etiqueta y el porcentaje pertenecen al caller. |
+| `PixelSlider(value, onValueChange, modifier, enabled, onValueChangeFinished)` | Valor continuo de 0 a 1. Los valores finitos se limitan a ese intervalo, y NaN y los infinitos se muestran en 0. El Slider de Compose se encarga del toque, arrastre, teclado y ajuste accesible. El carril mide 3 dp, el tramo activo 12 dp y el indicador 40 × 38 dp dentro de una altura interactiva de 48 dp. La densidad del dispositivo determina cuántos píxeles físicos ocupa el sprite. La etiqueta y el porcentaje pertenecen al caller. |
 | `PixelCheckbox(checked, onCheckedChange, text, modifier, enabled)` | Casilla independiente con semántica de checkbox en toda la fila. |
 | `PixelRadioButton(selected, onClick, text, modifier, enabled)` | Opción de radio con semántica de selección. El caller conserva la opción elegida en un contenedor `selectableGroup`. Pulsar la opción elegida mantiene su selección. |
 | `PixelDivider(modifier, thickness, color)` | Separador horizontal de 1 dp por defecto. |
@@ -47,7 +47,7 @@ Las imágenes se cargan desde `assets/textures/ui` con `FilterQuality.None`. En 
 | `BaseButton.png`, `BaseButtonDisabled.png`, `BaseButtonHovered.png`, `BaseButtonPressed.png` | Botones de 200 × 40 px |
 | `icon_window_daypass_tablet.png` | Indicador provisional del slider, original de 40 × 38 px |
 | `icon_app.png` | Marca de selección en las casillas y opciones |
-| `icon_settings.png` | Muestra de 64 × 64 px en la galería |
+| `icon_settings.png` | Acceso de Ajustes en Inicio y muestra de 64 × 64 px en la galería |
 | `windowbase_active.png`, `windowbase_icon.png`, `button_close.png` | Marco, cuadrado de cabecera y X |
 | `gear.png`, `one_pixel.png` | Texturas disponibles para usos auxiliares |
 

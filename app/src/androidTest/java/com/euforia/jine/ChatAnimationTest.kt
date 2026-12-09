@@ -58,6 +58,7 @@ import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.audio.MusicPlayer
 import com.euforia.jine.core.audio.SoundEffect
 import com.euforia.jine.core.audio.SoundEffectPlayer
+import com.euforia.jine.core.settings.PhoneSettingsViewModel
 import com.euforia.jine.core.localization.ProvideLocalizedResources
 import com.euforia.jine.core.localization.rememberLocalization
 import com.euforia.jine.data.model.AME_PACK_ID
@@ -670,11 +671,13 @@ class ChatAnimationTest {
                 initializer { AudioSessionViewModel(JineAudioManager(NoMusic, ChatSoundCoordinator(player), focus)) }
             }
             val audio = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
+            val settings = ViewModelProvider(activity)[PhoneSettingsViewModel::class.java]
+            settings.setLanguage(language.value)
             val host = audio.bindHost(activity.lifecycle)
             activity.setContent {
                 CompositionLocalProvider(LocalChatAnimationSpec provides spec) {
                     if (includePhone) {
-                        PchanSimulatorApp(chat, host, language = language.value)
+                        PchanSimulatorApp(chat, settings, audioHost = host)
                     } else {
                         ChatScreen(chat, language = language.value, audioHost = host)
                     }

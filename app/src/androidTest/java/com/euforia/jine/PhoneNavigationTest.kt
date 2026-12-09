@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
@@ -15,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
@@ -25,6 +25,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -34,11 +35,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.euforia.jine.core.assets.JineAssets
 import com.euforia.jine.core.audio.AudioSessionViewModel
+import com.euforia.jine.core.audio.ChatAudioVolumes
 import com.euforia.jine.core.audio.ChatSoundCoordinator
 import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.audio.MusicPlayer
 import com.euforia.jine.core.audio.SoundEffect
 import com.euforia.jine.core.audio.SoundEffectPlayer
+import com.euforia.jine.core.settings.PhoneSettingsViewModel
+import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.repository.DialogueRepository
 import com.euforia.jine.ui.components.CHAT_CHOICE_PANEL_TAG
@@ -55,6 +59,14 @@ import com.euforia.jine.ui.screens.PHONE_CLOCK_TAG
 import com.euforia.jine.ui.screens.PHONE_DATE_TAG
 import com.euforia.jine.ui.screens.PHONE_HOME_TAG
 import com.euforia.jine.ui.screens.PHONE_JINE_ICON_TAG
+import com.euforia.jine.ui.screens.PHONE_SETTINGS_ICON_TAG
+import com.euforia.jine.ui.screens.SETTINGS_CLOSE_TAG
+import com.euforia.jine.ui.screens.SETTINGS_EN_TAG
+import com.euforia.jine.ui.screens.SETTINGS_ES_TAG
+import com.euforia.jine.ui.screens.SETTINGS_MASTER_TAG
+import com.euforia.jine.ui.screens.SETTINGS_MUSIC_TAG
+import com.euforia.jine.ui.screens.SETTINGS_SCREEN_TAG
+import com.euforia.jine.ui.screens.SETTINGS_SFX_TAG
 import com.euforia.jine.ui.theme.ChatAnimationSpec
 import com.euforia.jine.ui.theme.LocalChatAnimationSpec
 import java.time.ZonedDateTime
@@ -119,7 +131,7 @@ class PhoneNavigationTest {
     }
 
     @Test
-    fun bothDestinationsUsePastelSystemBarsWithDarkIndicators() {
+    fun allDestinationsUsePastelSystemBarsWithDarkIndicators() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             node(PHONE_HOME_TAG)
             lateinit var status: List<Rect>
@@ -141,6 +153,10 @@ class PhoneNavigationTest {
             assertPastelBars(status + navigation)
             openJine()
             node(CHAT_HISTORY_TAG)
+            assertPastelBars(status + navigation)
+            node(JINE_CLOSE_TAG).click()
+            openSettings()
+            node(SETTINGS_SCREEN_TAG)
             assertPastelBars(status + navigation)
         }
     }
@@ -204,12 +220,12 @@ class PhoneNavigationTest {
         phone.now.set(phone.now.get().plusSeconds(1))
         text("00:00")
         text("sábado, 5 de diciembre")
-        phone.onMain { phone.language.value = "en" }
+        phone.onMain { phone.settings.setLanguage("en") }
         text("Saturday, December 5")
 
         val homeNode = node(PHONE_HOME_TAG)
         assertEquals(1, homeNode.visibleSubtree().count { it.text?.toString() == "00:00" })
-        assertEquals(listOf(PHONE_JINE_ICON_TAG, PIXEL_DEMO_ENTRY_TAG), homeNode.visibleSubtree()
+        assertEquals(listOf(PHONE_JINE_ICON_TAG, PHONE_SETTINGS_ICON_TAG, PIXEL_DEMO_ENTRY_TAG), homeNode.visibleSubtree()
             .filter { it.isClickable }.map { it.viewIdResourceName }.toList())
         val home = homeNode.bounds()
         val icon = node(PHONE_JINE_ICON_TAG).bounds()
@@ -334,6 +350,166 @@ class PhoneNavigationTest {
     }
 
     @Test
+    fun settingsApplyEffectiveVolumesAndRetainTheOwnersThroughRecreation() = withPhone { phone ->
+        phone.bind()
+        val jine = node(PHONE_JINE_ICON_TAG).bounds()
+        val shortcut = node(PHONE_SETTINGS_ICON_TAG)
+        assertTrue(shortcut.isClickable)
+        assertEquals(jine.top, shortcut.bounds().top)
+        assertEquals(jine.right, shortcut.bounds().left)
+        assertEquals(jine.width().toFloat(), shortcut.bounds().width().toFloat(), 1f)
+        openSettings()
+        text("Panel de control")
+        assertVolume(SETTINGS_MASTER_TAG, 1f)
+        assertVolume(SETTINGS_MUSIC_TAG, 0.5f)
+        assertVolume(SETTINGS_SFX_TAG, 1f)
+        assertSliderLabel(SETTINGS_MASTER_TAG, "Volumen general")
+        assertSliderLabel(SETTINGS_MUSIC_TAG, "Música")
+        assertSliderLabel(SETTINGS_SFX_TAG, "Efectos de sonido")
+        assertTrue(radioIsSelected(SETTINGS_ES_TAG))
+        assertTrue(!radioIsSelected(SETTINGS_EN_TAG))
+
+        setVolume(SETTINGS_MASTER_TAG, 0.5f)
+        setVolume(SETTINGS_MUSIC_TAG, 0.754f)
+        setVolume(SETTINGS_SFX_TAG, 0.4f)
+        phone.onMain {
+            assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.754f, sfx = 0.4f), phone.settings.uiState.value.volumes)
+            assertEquals(0.377f, phone.musicVolumes.last(), 0.0001f)
+            assertEquals(listOf(1, 1, 0), phone.musicCounts)
+        }
+        setVolume(SETTINGS_MASTER_TAG, 0f)
+        setVolume(SETTINGS_MUSIC_TAG, 0.64f)
+        setVolume(SETTINGS_SFX_TAG, 0.6f)
+        phone.onMain {
+            assertEquals(0f, phone.musicVolumes.last(), 0f)
+            assertEquals(listOf(1, 1, 1), phone.musicCounts)
+            assertEquals(1, phone.focus.abandons)
+        }
+        setVolume(SETTINGS_MASTER_TAG, 1f)
+        phone.onMain {
+            assertEquals(0.64f, phone.musicVolumes.last(), 0f)
+            assertEquals(listOf(1, 2, 1), phone.musicCounts)
+            assertTrue(phone.effects.isEmpty())
+        }
+
+        val settings = phone.settings
+        val audio = phone.session
+        val chat = phone.chat
+        val close = node(SETTINGS_CLOSE_TAG)
+        assertEquals("Cerrar Panel de control", close.contentDescription.toString())
+        assertEquals((48 * density).roundToInt(), close.bounds().height())
+        close.click()
+        node(PHONE_HOME_TAG)
+        openSettings()
+        assertVolume(SETTINGS_MUSIC_TAG, 0.64f)
+        phone.scenario.recreate()
+        phone.bind()
+        node(SETTINGS_SCREEN_TAG)
+        assertVolume(SETTINGS_MASTER_TAG, 1f)
+        assertVolume(SETTINGS_MUSIC_TAG, 0.64f)
+        assertVolume(SETTINGS_SFX_TAG, 0.6f)
+        assertSame(settings, phone.settings)
+        assertSame(audio, phone.session)
+        assertSame(chat, phone.chat)
+
+        phone.back()
+        node(PHONE_HOME_TAG)
+        phone.back()
+        assertEquals(1, phone.systemBacks)
+        openJine()
+        node("${PICKER_STICKER_TAG_PREFIX}ok").click()
+        message("phone-1")
+        phone.onMain {
+            assertEquals(listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP), phone.effects)
+            assertEquals(listOf(0.6f, 0.6f), phone.effectVolumes)
+            assertEquals(1, phone.musicCounts.first())
+        }
+    }
+
+    @Test
+    fun changingLanguageTranslatesTheExistingChatAndPreservesPendingNarrative() = withPhone { phone ->
+        phone.bind()
+        openJine()
+        node("${PICKER_STICKER_TAG_PREFIX}ok").click()
+        phone.advance(2_000)
+        message("phone-2")
+        val actualChat = phone.chat.uiState.value
+        val heard = phone.effects.toList()
+        val gainChanges = phone.musicVolumes.toList()
+        node(JINE_CLOSE_TAG).click()
+        openSettings()
+        node(SETTINGS_EN_TAG).click()
+        text("Control Panel")
+        text("Master volume")
+        assertTrue(radioIsSelected(SETTINGS_EN_TAG))
+        assertTrue(!radioIsSelected(SETTINGS_ES_TAG))
+        text("English")
+        assertEquals("Close Control Panel", node(SETTINGS_CLOSE_TAG).contentDescription.toString())
+
+        phone.scenario.recreate()
+        phone.bind()
+        text("Control Panel")
+        assertTrue(radioIsSelected(SETTINGS_EN_TAG))
+        phone.back()
+        text("Friday, December 4")
+        text("Settings")
+        openJine()
+        text("Are you there?")
+        assertTrue(message("phone-1").visibleSubtree().any { it.contentDescription?.toString() == "Okay" })
+        assertEquals(actualChat, phone.chat.uiState.value)
+        assertEquals(heard, phone.effects)
+        assertEquals(gainChanges, phone.musicVolumes)
+
+        text("Debug · Ame stickers").click()
+        text("Add Ame sticker")
+        text("Español").click()
+        text("Añadir sticker de Ame")
+        text("Volver al chat").click()
+        text("Debug · Sticker dialogue")
+        assertEquals("en", phone.settings.uiState.value.language)
+
+        val dialogue = DialogueRepository.load(instrumentation.targetContext, JineAssets.Dialogues.AME_STICKERS_DEMO)
+        phone.onMain { assertTrue(phone.chat.requestDialogue(dialogue)) }
+        phone.advance(0)
+        message("phone-3")
+        node(JINE_CLOSE_TAG).click()
+        openSettings()
+        phone.advance(1_400)
+        val prompt = phone.chat.uiState.value
+        assertTrue(prompt.inputMode is ChatInputMode.Choices)
+        val beforeReopening = phone.effects.toList()
+        node(SETTINGS_ES_TAG).click()
+        text("Panel de control")
+        assertTrue(radioIsSelected(SETTINGS_ES_TAG))
+        node(SETTINGS_CLOSE_TAG).click()
+        text("viernes, 4 de diciembre")
+        openJine()
+        text("¡Qué mona!")
+        assertEquals(prompt, phone.chat.uiState.value)
+        assertEquals(beforeReopening, phone.effects)
+        assertEquals(1, phone.musicCounts.first())
+    }
+
+    @Test
+    fun settingsKeepGainChangesWhenThePlatformDeniesFocus() = withPhone { phone ->
+        phone.focus.granted = false
+        phone.bind()
+        openSettings()
+        setVolume(SETTINGS_MASTER_TAG, 0.5f)
+        setVolume(SETTINGS_MUSIC_TAG, 0.3f)
+        setVolume(SETTINGS_SFX_TAG, 0.4f)
+        node(SETTINGS_CLOSE_TAG).click()
+        openJine()
+        node("${PICKER_STICKER_TAG_PREFIX}ok").click()
+        message("phone-1")
+        phone.onMain {
+            assertEquals(0.15f, phone.musicVolumes.last(), 0.0001f)
+            assertEquals(listOf(1, 0, 0), phone.musicCounts)
+            assertTrue(phone.effects.isEmpty())
+        }
+    }
+
+    @Test
     fun returningFromGalleryAndHomeRestoresTheReadingAnchor() = withPhone { phone ->
         phone.bind()
         repeat(10) {
@@ -343,14 +519,11 @@ class PhoneNavigationTest {
         openJine()
         val tail = message("phone-20").bounds()
         assertTrue(node(CHAT_HISTORY_TAG).performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))
-        automation.waitForIdle(250, 5_000)
-        val historicalRow = awaitNode("visible message above the original tail") {
+        val (rowTag, top) = awaitStableAnchor {
             val tag = it.viewIdResourceName.orEmpty()
             val id = tag.removePrefix("${CHAT_MESSAGE_TAG_PREFIX}phone-").toIntOrNull()
             id != null && id < 15 && it.bounds().top in (tail.top - tail.height() * 2)..tail.top
         }
-        val rowTag = historicalRow.viewIdResourceName
-        val top = historicalRow.bounds().top
         text("Debug · Stickers de Ame").click()
         text("Añadir sticker de Ame")
         phone.back()
@@ -374,7 +547,49 @@ class PhoneNavigationTest {
     private fun node(tag: String) = awaitNode(tag) { it.viewIdResourceName == tag }
     private fun message(id: String) = node("$CHAT_MESSAGE_TAG_PREFIX$id")
     private fun openJine() = node(PHONE_JINE_ICON_TAG).click()
+    private fun openSettings() = node(PHONE_SETTINGS_ICON_TAG).click()
     private fun text(label: String) = awaitNode(label) { it.text?.toString() == label }
+
+    private fun setVolume(tag: String, value: Float) {
+        assertTrue(node(tag).performAction(
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
+            Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value) }
+        ))
+        assertVolume(tag, value)
+    }
+
+    private fun assertVolume(tag: String, value: Float) {
+        val slider = awaitNode("$tag at $value") { it.viewIdResourceName == tag && it.rangeInfo?.current == value }
+        assertTrue(slider.bounds().height() >= (48 * density).roundToInt())
+        assertEquals("${(value * 100).roundToInt()}%", node("$tag-value").text.toString())
+    }
+
+    private fun assertSliderLabel(tag: String, label: String) {
+        val nodes = node(tag).visibleSubtree().toList()
+        assertTrue(nodes.any { it.contentDescription?.toString() == label })
+        assertEquals(1, nodes.count { AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS in it.actionList })
+    }
+
+    private fun awaitStableAnchor(matches: (AccessibilityNodeInfo) -> Boolean): Pair<String, Int> {
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        var anchor: Pair<String, Int>? = null
+        var stableSince = SystemClock.uptimeMillis()
+        do {
+            val current = find(matches)?.let { requireNotNull(it.viewIdResourceName) to it.bounds().top }
+            val now = SystemClock.uptimeMillis()
+            if (current != anchor) {
+                anchor = current
+                stableSince = now
+            } else if (current != null && now - stableSince >= 250) {
+                // Capture the reading position after the accessibility scroll has settled.
+                return current
+            }
+            instrumentation.waitForIdleSync()
+        } while (SystemClock.uptimeMillis() < deadline)
+        throw AssertionError("The history did not settle on a visible reading anchor")
+    }
+
+    private fun radioIsSelected(tag: String): Boolean = AccessibilityNodeInfoCompat.wrap(node(tag)).isChecked
 
     private fun assertCloseControl(label: String): AccessibilityNodeInfo {
         val close = node(JINE_CLOSE_TAG)
@@ -461,9 +676,10 @@ class PhoneNavigationTest {
 
     private class PhoneFixture(val scenario: ActivityScenario<ComponentActivity>) {
         private val scheduler = TestCoroutineScheduler()
-        val language = mutableStateOf("es")
         val now = AtomicReference(ZonedDateTime.parse("2026-12-04T17:37:00Z"))
         val effects = mutableListOf<SoundEffect>()
+        val effectVolumes = mutableListOf<Float>()
+        val musicVolumes = mutableListOf<Float>()
         val focus = TestAudioFocus()
         private var preparations = 0
         private var plays = 0
@@ -474,6 +690,8 @@ class PhoneNavigationTest {
         lateinit var chat: ChatViewModel
             private set
         lateinit var session: AudioSessionViewModel
+            private set
+        lateinit var settings: PhoneSettingsViewModel
             private set
         val messages get() = chat.uiState.value.messages
 
@@ -493,11 +711,14 @@ class PhoneNavigationTest {
                     override fun prepare() { preparations++ }
                     override fun play() { plays++ }
                     override fun pause() { pauses++ }
-                    override fun setVolume(volume: Float) = Unit
+                    override fun setVolume(volume: Float) { musicVolumes.add(volume) }
                     override fun release() = Unit
                 }
                 val sfx = object : SoundEffectPlayer {
-                    override fun play(effect: SoundEffect, volume: Float) = effects.add(effect)
+                    override fun play(effect: SoundEffect, volume: Float): Boolean {
+                        effectVolumes.add(volume)
+                        return effects.add(effect)
+                    }
                     override fun stopAll() = Unit
                     override fun release() = Unit
                 }
@@ -508,13 +729,14 @@ class PhoneNavigationTest {
         fun bind() = scenario.onActivity { activity ->
             chat = ViewModelProvider(activity, chatFactory)[ChatViewModel::class.java]
             session = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
-            val host = session.bindHost(activity.lifecycle)
+            settings = ViewModelProvider(activity)[PhoneSettingsViewModel::class.java]
+            val host = activity.bindPhoneAudio(session, settings)
             activity.onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() { systemBacks++ }
             })
             activity.setContent {
                 CompositionLocalProvider(LocalChatAnimationSpec provides ChatAnimationSpec.Static) {
-                    PchanSimulatorApp(chat, host, language.value, now::get)
+                    PchanSimulatorApp(chat, settings, audioHost = host, now = now::get)
                 }
             }
         }
