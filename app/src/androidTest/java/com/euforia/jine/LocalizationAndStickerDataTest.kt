@@ -16,6 +16,7 @@ import com.euforia.jine.data.model.dialogue.DialogueAction
 import com.euforia.jine.data.repository.StickerCatalogException
 import com.euforia.jine.data.repository.DialogueRepository
 import com.euforia.jine.data.repository.StickerRepository
+import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.ui.screens.GENERIC_DEMO_REPLY
 import com.euforia.jine.ui.screens.StickerBatch
 import com.euforia.jine.ui.screens.demoReplies
@@ -133,17 +134,28 @@ class LocalizationAndStickerDataTest {
             listOf("ok", "gomen"),
             List(5) { "ok" }
         )
-        val keys = (singleBatches + groupedBatches).flatMap { ids ->
+        val replies = (singleBatches + groupedBatches).flatMap { ids ->
             val messages = ids.mapIndexed { index, id ->
                 Message("send-$index", MessageSender.PCHAN, MessageContent.Sticker(PCHAN_PACK_ID, id), 0L, 650L)
             }
             demoReplies(StickerBatch(messages))
-        } + GENERIC_DEMO_REPLY
-        assertEquals(14, keys.distinct().size)
-        for (path in listOf(JineAssets.Languages.SPANISH, JineAssets.Languages.ENGLISH)) {
+        }
+        val keys = replies.filterIsInstance<MessageContent.Text>().map { it.textKey } + GENERIC_DEMO_REPLY
+        assertEquals(11, keys.distinct().size)
+        val catalogs = loadStickerCatalogs(context)
+        val stickers = replies.filterIsInstance<MessageContent.Sticker>()
+        assertEquals(5, stickers.distinct().size)
+        val paths = mapOf("es" to JineAssets.Languages.SPANISH, "en" to JineAssets.Languages.ENGLISH)
+        for ((language, path) in paths) {
             val catalog = JSONObject(JineAssetManager.getText(context, path))
             for (key in keys) {
                 assertTrue("Missing translation for $key in $path", (catalog.opt(key) as? String)?.isNotBlank() == true)
+            }
+            for (reference in stickers) {
+                val pack = StickerPack.entries.single { it.id == reference.packId }
+                val sticker = checkNotNull(catalogs.resolve(MessageSender.AME, reference))
+                assertTrue(catalog.getString(sticker.descriptionKey).isNotBlank())
+                assertEquals("${pack.textureDirectory}/$language/${reference.stickerId}.png", sticker.textures[language])
             }
         }
     }

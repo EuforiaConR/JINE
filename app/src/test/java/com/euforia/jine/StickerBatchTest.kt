@@ -2,6 +2,8 @@ package com.euforia.jine
 
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
+import com.euforia.jine.data.model.MessageContent.Sticker
+import com.euforia.jine.data.model.MessageContent.Text
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.ui.screens.ChatTimings
@@ -18,12 +20,21 @@ class StickerBatchTest {
     private val catalogIds = listOf("ok", "saikouka", "pien", "waritodoudemoii", "gomen", "bujishibou", "love", "sorena")
 
     @Test
-    fun singlesRetainEveryDemoReplyIncludingBothLoveTexts() {
-        for (id in catalogIds) {
+    fun singlesPreserveTheOrderAndPackageOfEveryDemoReply() {
+        val replies = listOf(
+            listOf(Text("dialogue.demo.reply.ok.01")),
+            listOf(Text("dialogue.demo.reply.saikouka.01"), Sticker("ame", "kanzennakyuutai")),
+            listOf(Text("dialogue.demo.reply.pien.01")),
+            listOf(Sticker("ame", "kiitenai")),
+            listOf(Text("dialogue.demo.reply.gomen.01")),
+            listOf(Text("dialogue.demo.reply.bujishibou.01"), Sticker("ame", "aseru")),
+            listOf(Text("dialogue.demo.reply.love.01"), Sticker("pchan", "love")),
+            listOf(Sticker("pchan", "sorena"))
+        )
+        for ((id, expected) in catalogIds.zip(replies)) {
             val batch = batch(listOf(id))
             assertEquals(StickerBatchType.SINGLE, batch.type)
-            val expected = if (id == "love") listOf("01", "02") else listOf("01")
-            assertEquals(expected.map { "dialogue.demo.reply.$id.$it" }, demoReplies(batch))
+            assertEquals(id, expected, demoReplies(batch))
         }
         assertTrue(demoReplies(batch(listOf("unknown"))).isEmpty())
     }
@@ -37,9 +48,9 @@ class StickerBatchTest {
             assertEquals(StickerBatchType.REPEATED, love.type)
             assertEquals(StickerBatchType.REPEATED, other.type)
             assertEquals(StickerBatchType.MIXED, mixed.type)
-            assertEquals(listOf("dialogue.demo.batch.repeated.love.01"), demoReplies(love))
-            assertEquals(listOf("dialogue.demo.batch.repeated.generic.01"), demoReplies(other))
-            assertEquals(listOf("dialogue.demo.batch.mixed.01"), demoReplies(mixed))
+            assertEquals(listOf(Text("dialogue.demo.batch.repeated.love.01")), demoReplies(love))
+            assertEquals(listOf(Text("dialogue.demo.batch.repeated.generic.01")), demoReplies(other))
+            assertEquals(listOf(Text("dialogue.demo.batch.mixed.01")), demoReplies(mixed))
         }
     }
 
@@ -48,7 +59,7 @@ class StickerBatchTest {
         for (ids in listOf(List(5) { "love" }, catalogIds.take(5), catalogIds)) {
             val batch = batch(ids)
             assertEquals(StickerBatchType.SPAM, batch.type)
-            assertEquals(listOf("dialogue.demo.batch.spam.01"), demoReplies(batch))
+            assertEquals(listOf(Text("dialogue.demo.batch.spam.01")), demoReplies(batch))
         }
         assertEquals(StickerBatchType.SPAM, classifyStickerBatch(listOf("ok", "love"), spamThreshold = 2))
         assertEquals(StickerBatchType.REPEATED, classifyStickerBatch(List(5) { "ok" }, spamThreshold = 6))

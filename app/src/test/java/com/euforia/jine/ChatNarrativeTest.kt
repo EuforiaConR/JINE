@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.MessageContent
+import com.euforia.jine.data.model.MessageContent.Text
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueAction
@@ -90,7 +91,7 @@ class ChatNarrativeTest {
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
         assertTrue(chat.sendSticker("ok", stickers))
         tick(1_600)
-        assertEquals(listOf("narrative.start", "narrative.end", "dialogue.demo.reply.ok.01"), chat.textKeys)
+        assertEquals(listOf(Text("narrative.start"), Text("narrative.end"), Text("dialogue.demo.reply.ok.01")), chat.ameContents)
         assertEquals(listOf("test-1", "test-2", "test-3", "test-4"), chat.state.messages.drop(3).map { it.id })
         assertEquals(initial, chat.state.messages.take(3))
     }
@@ -165,19 +166,26 @@ class ChatNarrativeTest {
         assertTrue(chat.sendSticker("love", stickers))
         tick(300)
         assertTrue(chat.requestDialogue(linearDialogue(SendSticker("love", PCHAN_PACK_ID), End)))
-        tick(1_999)
+        tick(1_299)
+        assertTrue(chat.ameContents.isEmpty())
+        tick(1)
+        val text = Text("dialogue.demo.reply.love.01")
+        assertEquals(listOf(text), chat.ameContents)
+        tick(699)
         val freeSend = chat.state.messages[3]
         assertEquals(650L, freeSend.readAt)
-        assertEquals(listOf("dialogue.demo.reply.love.01"), chat.textKeys)
+        assertEquals(listOf(text), chat.ameContents)
         assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
         tick(1)
-        val last = chat.state.messages.last()
-        assertEquals(MessageSender.AME, last.sender)
-        assertEquals(freeSend.content, last.content)
-        assertNotEquals(freeSend.id, last.id)
-        assertNull(last.readAt)
-        assertEquals(2_300L, last.sentAt)
-        assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02"), chat.textKeys)
+        val (freeReply, narrativeReply) = chat.state.messages.takeLast(2)
+        assertEquals(listOf("test-3", "test-4"), listOf(freeReply.id, narrativeReply.id))
+        for (reply in listOf(freeReply, narrativeReply)) {
+            assertEquals(MessageSender.AME, reply.sender)
+            assertEquals(freeSend.content, reply.content)
+            assertNotEquals(freeSend.id, reply.id)
+            assertNull(reply.readAt)
+            assertEquals(2_300L, reply.sentAt)
+        }
         assertEquals(freeSend, chat.state.messages[3])
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
     }
@@ -192,7 +200,7 @@ class ChatNarrativeTest {
         }
         runCurrent()
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
-        assertTrue(chat.textKeys.isEmpty())
+        assertTrue(chat.ameContents.isEmpty())
     }
 
     @Test
@@ -206,9 +214,9 @@ class ChatNarrativeTest {
         tick(350)
         assertEquals(650L, chat.state.messages.last().readAt)
         tick(949)
-        assertTrue(chat.textKeys.isEmpty())
+        assertTrue(chat.ameContents.isEmpty())
         tick(1)
-        assertEquals(listOf("dialogue.demo.reply.ok.01", "narrative.start"), chat.textKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.ok.01"), Text("narrative.start")), chat.ameContents)
         assertEquals(listOf(1_600L, 1_600L), chat.state.messages.takeLast(2).map { it.sentAt })
         assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
@@ -226,14 +234,14 @@ class ChatNarrativeTest {
         tick(200)
         assertTrue(chat.sendSticker("ok", stickers))
         tick(400)
-        assertTrue(chat.textKeys.isEmpty())
+        assertTrue(chat.ameContents.isEmpty())
         tick(250)
         assertEquals(listOf(650L, 1_850L), chat.state.messages.takeLast(2).map { it.readAt })
         assertRejectedWithoutEffects(chat) { assertFalse(chat.sendSticker("missing", stickers)) }
         tick(949)
-        assertTrue(chat.textKeys.isEmpty())
+        assertTrue(chat.ameContents.isEmpty())
         tick(1)
-        assertEquals(listOf("dialogue.demo.batch.mixed.01", "narrative.start"), chat.textKeys)
+        assertEquals(listOf(Text("dialogue.demo.batch.mixed.01"), Text("narrative.start")), chat.ameContents)
         assertEquals(listOf(2_800L, 2_800L), chat.state.messages.takeLast(2).map { it.sentAt })
         val handover = states.dropWhile { it.inputMode != ChatInputMode.Hidden }
         assertTrue(handover.isNotEmpty())
@@ -252,9 +260,12 @@ class ChatNarrativeTest {
         assertEquals(CommunicationState.RESPONDING, chat.state.communicationState)
         assertRejectedWithoutEffects(chat) { assertFalse(chat.sendSticker("ok", stickers)) }
         tick(499)
-        assertEquals(listOf("dialogue.demo.reply.love.01"), chat.textKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.love.01")), chat.ameContents)
         tick(1)
-        assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02", "narrative.start"), chat.textKeys)
+        assertEquals(
+            listOf(Text("dialogue.demo.reply.love.01"), MessageContent.Sticker(PCHAN_PACK_ID, "love"), Text("narrative.start")),
+            chat.ameContents
+        )
         assertEquals(listOf(2_300L, 2_300L), chat.state.messages.takeLast(2).map { it.sentAt })
     }
 
@@ -269,14 +280,14 @@ class ChatNarrativeTest {
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
         tick(500)
         assertEquals(CommunicationState.READING, chat.state.communicationState)
-        assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02"), chat.textKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.love.01"), MessageContent.Sticker(PCHAN_PACK_ID, "love")), chat.ameContents)
         tick(50)
         assertEquals(2_350L, chat.state.messages.first { it.id == "test-3" }.readAt)
         tick(949)
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
-        assertEquals(2, chat.textKeys.size)
+        assertEquals(2, chat.ameContents.size)
         tick(1)
-        assertEquals(listOf("dialogue.demo.reply.ok.01", "narrative.start"), chat.textKeys.takeLast(2))
+        assertEquals(listOf(Text("dialogue.demo.reply.ok.01"), Text("narrative.start")), chat.ameContents.takeLast(2))
         assertEquals(listOf(3_300L, 3_300L), chat.state.messages.takeLast(2).map { it.sentAt })
     }
 
@@ -293,12 +304,12 @@ class ChatNarrativeTest {
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
         assertTrue(chat.sendSticker("gomen", stickers))
         runCurrent()
-        assertEquals(2, chat.textKeys.size)
+        assertEquals(2, chat.ameContents.size)
         tick(650)
         assertEquals(3_950L, chat.state.messages.last().readAt)
         tick(950)
         assertEquals(ChatInputMode.Hidden, chat.state.inputMode)
-        assertEquals(listOf("dialogue.demo.batch.mixed.01", "narrative.start"), chat.textKeys.takeLast(2))
+        assertEquals(listOf(Text("dialogue.demo.batch.mixed.01"), Text("narrative.start")), chat.ameContents.takeLast(2))
         assertEquals(listOf(4_900L, 4_900L), chat.state.messages.takeLast(2).map { it.sentAt })
         assertRejectedWithoutEffects(chat) { assertFalse(chat.sendSticker("gomen", stickers)) }
     }
@@ -396,7 +407,7 @@ class ChatNarrativeTest {
         assertTrue(chat.sendSticker("ok", stickers))
         runCurrent()
         assertTrue(accepted)
-        assertEquals(listOf("dialogue.demo.reply.ok.01", "narrative.inline"), chat.textKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.ok.01"), Text("narrative.inline")), chat.ameContents)
         assertTrue(chat.state.messages.single { it.sender == MessageSender.PCHAN }.isRead)
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
@@ -470,7 +481,7 @@ class ChatNarrativeTest {
         assertEquals(ChatInputMode.Stickers, chat.state.inputMode)
         assertTrue(chat.sendSticker("ok", stickers))
         tick(1_600)
-        assertEquals(listOf("narrative.start", "dialogue.demo.reply.ok.01"), chat.textKeys)
+        assertEquals(listOf(Text("narrative.start"), Text("dialogue.demo.reply.ok.01")), chat.ameContents)
     }
 
     @Test
@@ -512,7 +523,8 @@ class ChatNarrativeTest {
                         now()
                     },
                     newMessageId = { id(++idCalls) },
-                    dispatcher = worker
+                    dispatcher = worker,
+                    replyStickerExists = { it == MessageContent.Sticker(PCHAN_PACK_ID, "love") }
                 )
             }
         }
@@ -555,6 +567,8 @@ class ChatNarrativeTest {
 
     private val ChatViewModel.state get() = uiState.value
     private val ChatViewModel.prompt get() = state.inputMode as ChatInputMode.Choices
+    private val ChatViewModel.ameContents
+        get() = state.messages.drop(3).filter { it.sender == MessageSender.AME }.map { it.content }
     private val ChatViewModel.textKeys
         get() = state.messages.drop(3).mapNotNull { (it.content as? MessageContent.Text)?.textKey }
 }

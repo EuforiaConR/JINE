@@ -20,9 +20,9 @@ class MainActivity : ComponentActivity() {
         val lightSystemBars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = lightSystemBars, navigationBarStyle = lightSystemBars)
 
-        val viewModels = ViewModelProvider(this)
-        val chat = viewModels[ChatViewModel::class.java]
-        val settings = viewModels[PhoneSettingsViewModel::class.java]
+        val chatProvider = ViewModelProvider(this, ChatViewModel.factory(applicationContext))
+        val chat = chatProvider[ChatViewModel::class.java]
+        val settings = ViewModelProvider(this)[PhoneSettingsViewModel::class.java]
         val audioProvider = ViewModelProvider(this, AudioSessionViewModel.factory(applicationContext))
         val audio = audioProvider[AudioSessionViewModel::class.java]
         val audioHost = bindPhoneAudio(audio, settings)

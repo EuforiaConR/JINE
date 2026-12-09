@@ -74,7 +74,7 @@ import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.CommunicationState
 import com.euforia.jine.ui.screens.DialogueChoice
 import com.euforia.jine.ui.screens.initialMessages
-import com.euforia.jine.ui.screens.loadStickerCatalogs
+import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.ui.theme.ChatAnimationSpec
 import com.euforia.jine.ui.theme.JineChatBackground
 import com.euforia.jine.ui.theme.LocalChatAnimationSpec
@@ -84,6 +84,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -352,7 +353,7 @@ class ChatLocalizationTest {
             assertEquals(beforeLanguageChange, chat.uiState.value)
 
             advanceChat(scenario, scheduler, 300)
-            awaitMessage("i have so much to tell you today", "timed-5")
+            assertReceivedStickerBounds("Love forever", "timed-5")
             assertEquals(CommunicationState.READING, chat.uiState.value.communicationState)
             advanceChat(scenario, scheduler, 300)
             awaitMessage("Read", "timed-3")
@@ -367,8 +368,12 @@ class ChatLocalizationTest {
             assertEquals(CommunicationState.AVAILABLE, chat.uiState.value.communicationState)
             assertEquals(previewIds + (1..6).map { "timed-$it" }, chat.messageIds())
             assertEquals(
-                listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02", "dialogue.demo.batch.mixed.01"),
-                chat.uiState.value.messages.drop(3).mapNotNull { (it.content as? MessageContent.Text)?.textKey }
+                listOf(
+                    MessageContent.Text("dialogue.demo.reply.love.01"),
+                    MessageContent.Sticker(PCHAN_PACK_ID, "love"),
+                    MessageContent.Text("dialogue.demo.batch.mixed.01")
+                ),
+                chat.uiState.value.messages.drop(3).filter { it.sender == MessageSender.AME }.map { it.content }
             )
         }
     }
@@ -445,12 +450,12 @@ class ChatLocalizationTest {
             val translatedAnchor = awaitInReadingArea(anchorId)
             advanceChat(scenario, scheduler, 500)
             val secondReply = chat.messageIds().last()
-            assertEquals(MessageContent.Text("dialogue.demo.reply.love.02"), chat.uiState.value.messages.last().content)
+            assertEquals(MessageContent.Sticker(PCHAN_PACK_ID, "love"), chat.uiState.value.messages.last().content)
             assertEquals(translatedAnchor, awaitInReadingArea(anchorId))
             assertNull(rowInReadingArea(secondReply))
 
             scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, secondReply)
-            awaitMessage("i have so much to tell you today", secondReply)
+            awaitMessage("Love forever", secondReply)
             awaitInReadingArea(secondReply)
             advanceChat(scenario, scheduler, 300)
             awaitMessage("Read", ok)
@@ -723,7 +728,11 @@ class ChatLocalizationTest {
             assertEffects(*completedEffects)
 
             scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, previewIds.first())
-            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "timed-8")
+            assertNull(rowInReadingArea("timed-8"))
+            // Drag above the overlay. Android's accessibility scroll can stop once the row is behind it.
+            repeat(4) { swipeHistory(towardEnd = true, finishWithoutFling = true) }
+            awaitHistoryEnd("timed-8")
+            assertReceivedStickerBounds("Que viva el amor", "timed-8")
             assertEffects(*completedEffects)
             scenario.onActivity {
                 assertEquals(1, audio.musicPreparations)
@@ -1157,6 +1166,45 @@ class ChatLocalizationTest {
         assertReceivedStickerPixels(StickerPack.PCHAN, "love", "Que viva el amor", "Love forever")
     }
 
+    @Test
+    fun publicChatSendsAndLocalizesFreeStickersFromBothPacks() {
+        val language = mutableStateOf("es")
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var chat: ChatViewModel
+            scenario.onActivity { activity ->
+                activity.setStaticChatContent { ChatScreen(language = language.value) }
+            }
+            tap(awaitPickerSticker("waritodoudemoii", "Me la pela"))
+            scenario.onActivity { activity -> chat = ViewModelProvider(activity)[ChatViewModel::class.java] }
+            val ignore = awaitFreeSticker(chat, AME_PACK_ID, "kiitenai")
+            val spanishIgnore = capturePixels(scenario, assertReceivedStickerBounds("Ignorando", ignore.id))
+            val beforeEnglish = chat.uiState.value.messages
+            scenario.onActivity { language.value = "en" }
+            val englishIgnore = capturePixels(scenario, assertReceivedStickerBounds("Ignore", ignore.id))
+            assertFalse(spanishIgnore.contentEquals(englishIgnore))
+            assertEquals(beforeEnglish, chat.uiState.value.messages)
+
+            tap(awaitPickerSticker("love", "Love forever"))
+            val love = awaitFreeSticker(chat, PCHAN_PACK_ID, "love")
+            val outgoing = chat.uiState.value.messages.first { it.sender == MessageSender.PCHAN && it.content == love.content }
+            assertNotEquals(outgoing.id, love.id)
+            assertTrue(outgoing.isRead)
+            val englishLove = capturePixels(scenario, assertReceivedStickerBounds("Love forever", love.id))
+            val beforeSpanish = chat.uiState.value.messages
+            scenario.onActivity { language.value = "es" }
+            val spanishLove = capturePixels(scenario, assertReceivedStickerBounds("Que viva el amor", love.id))
+            assertFalse(englishLove.contentEquals(spanishLove))
+            assertEquals(beforeSpanish, chat.uiState.value.messages)
+        }
+    }
+
+    private fun awaitFreeSticker(chat: ChatViewModel, packId: String, id: String): Message =
+        awaitValue("Ame sticker $packId/$id") {
+            chat.uiState.value.messages.lastOrNull {
+                it.sender == MessageSender.AME && it.content == MessageContent.Sticker(packId, id) && it.readAt == null
+            }
+        }
+
     private fun assertReceivedStickerPixels(pack: StickerPack, id: String, spanishLabel: String, englishLabel: String) {
         val language = mutableStateOf("es")
         val stickers = StickerRepository.load(context, pack)
@@ -1480,13 +1528,15 @@ class ChatLocalizationTest {
         timings: ChatTimings = ChatTimings(readMs = 800, replyPreparationMs = 600, replyIntervalMs = 500)
     ): ViewModelProvider.Factory {
         var nextId = 0
+        val replyStickerExists = realReplyStickerValidator(context)
         return viewModelFactory {
             initializer {
                 ChatViewModel(
                     timings = timings,
                     now = { 1_700_000_000_000L + scheduler.currentTime },
                     newMessageId = { "timed-${++nextId}" },
-                    dispatcher = StandardTestDispatcher(scheduler)
+                    dispatcher = StandardTestDispatcher(scheduler),
+                    replyStickerExists = replyStickerExists
                 )
             }
         }

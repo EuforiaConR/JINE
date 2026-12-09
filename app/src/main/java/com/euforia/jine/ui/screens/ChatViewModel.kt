@@ -1,13 +1,21 @@
 package com.euforia.jine.ui.screens
 
+import android.content.Context
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
+import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.model.dialogue.DialogueOption
+import com.euforia.jine.data.repository.StickerCatalogException
+import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.domain.dialogue.DialogueEngine
 import com.euforia.jine.domain.dialogue.DialogueExecutionException
 import kotlinx.coroutines.CompletableDeferred
@@ -45,8 +53,9 @@ internal class ChatViewModel(
     private val timings: ChatTimings = ChatTimings(),
     private val now: () -> Long = System::currentTimeMillis,
     private val newMessageId: () -> String = { UUID.randomUUID().toString() },
-    private val repliesFor: (StickerBatch) -> List<String> = ::demoReplies,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    private val repliesFor: (StickerBatch) -> List<MessageContent> = ::demoReplies,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val replyStickerExists: (MessageContent.Sticker) -> Boolean = { false }
 ) : ViewModel() {
     private class PendingSend(var message: Message, val reading: Job)
 
@@ -168,18 +177,18 @@ internal class ChatViewModel(
             while (pendingSends.isNotEmpty()) {
                 _uiState.value = _uiState.value.copy(communicationState = CommunicationState.READING)
                 val batch = awaitPreparedBatch()
-                val keys = replyKeys(batch)
+                val contents = resolveReplies(batch)
                 currentCoroutineContext().ensureActive()
 
                 // Close admission for a requested dialogue at the same boundary that commits the batch.
                 pendingSends.clear()
                 if (narrativeSession != null) hideInput()
                 currentCoroutineContext().ensureActive()
-                publishReply(keys.first())
-                for (textKey in keys.drop(1)) {
+                publishReply(contents.first())
+                for (content in contents.drop(1)) {
                     delay(timings.replyIntervalMs)
                     currentCoroutineContext().ensureActive()
-                    publishReply(textKey)
+                    publishReply(content)
                 }
             }
         } finally {
@@ -218,8 +227,8 @@ internal class ChatViewModel(
         }
     }
 
-    private fun publishReply(textKey: String) {
-        val reply = newTextMessage(MessageSender.AME, textKey)
+    private fun publishReply(content: MessageContent) {
+        val reply = newMessage(MessageSender.AME, content)
         val state = _uiState.value
         _uiState.value = state.copy(
             messages = state.messages + reply,
@@ -297,20 +306,47 @@ internal class ChatViewModel(
         narrativeSession = null
     }
 
-    private fun replyKeys(batch: StickerBatch): List<String> {
-        val keys = try {
-            repliesFor(batch).filter { it.isNotBlank() }
+    private fun resolveReplies(batch: StickerBatch): List<MessageContent> {
+        val fallback = listOf(MessageContent.Text(GENERIC_DEMO_REPLY))
+        val contents = try {
+            repliesFor(batch).filterNot { it is MessageContent.Text && it.textKey.isBlank() }
         } catch (error: IOException) {
-            logger.log(Level.WARNING, "Could not load a reply for a ${batch.type} batch", error)
-            return listOf(GENERIC_DEMO_REPLY)
+            logger.warning("Could not load a reply for a ${batch.type} batch")
+            return fallback
         }
-        return keys.ifEmpty {
+        for (content in contents) {
+            if (content is MessageContent.Sticker && !isValidReplySticker(content)) {
+                logger.warning("Invalid reply sticker '${content.packId}/${content.stickerId}' for a ${batch.type} batch")
+                return fallback
+            }
+        }
+        return contents.ifEmpty {
             logger.warning("No reply for a ${batch.type} batch")
-            listOf(GENERIC_DEMO_REPLY)
+            fallback
         }
     }
 
-    private companion object {
-        val logger: Logger = Logger.getLogger(ChatViewModel::class.java.name)
+    private fun isValidReplySticker(sticker: MessageContent.Sticker): Boolean {
+        if (sticker.packId != AME_PACK_ID && sticker.packId != PCHAN_PACK_ID) return false
+        if (sticker.stickerId.isBlank()) return false
+        return try {
+            replyStickerExists(sticker)
+        } catch (error: StickerCatalogException) {
+            false
+        }
+    }
+
+    companion object {
+        private val logger: Logger = Logger.getLogger(ChatViewModel::class.java.name)
+
+        fun factory(context: Context): ViewModelProvider.Factory {
+            val application = context.applicationContext
+            return viewModelFactory {
+                initializer {
+                    val catalogs by lazy { loadStickerCatalogs(application) }
+                    ChatViewModel(replyStickerExists = { catalogs.resolve(MessageSender.AME, it) != null })
+                }
+            }
+        }
     }
 }

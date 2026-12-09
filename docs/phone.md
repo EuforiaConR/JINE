@@ -33,7 +33,7 @@ Android usa los recursos de launcher actualizados en `56784f6`, con variantes cl
 
 La sesión de música pertenece a la Activity. Abrir y cerrar JINE conserva la misma preparación y posición de reproducción. Minimizar la app Android pausa la sesión según las reglas de foco y ciclo de vida descritas en [Audio](audio.md).
 
-Los efectos del chat se conectan al componer JINE. Al reabrir JINE, los mensajes acumulados en Inicio aparecen de inmediato y en silencio. Si se sale durante un fade de P-chan, el sonido pendiente se descarta. Los mensajes nuevos que llegan con JINE abierto siguen las reglas de aparición y audio del chat.
+Los efectos del chat se conectan al componer JINE. Mientras Inicio o Ajustes están abiertos, las respuestas de Ame siguen avanzando, incluso entre el texto y el sticker de una misma reacción. Al reabrir JINE, el historial acumulado aparece de inmediato y en silencio, con el idioma actual de Ajustes. Si se sale durante un fade de P-chan, el sonido pendiente se descarta. Los mensajes nuevos que llegan con JINE abierto siguen las reglas de aparición y usan el volumen actual.
 
 ## Comprobación local
 

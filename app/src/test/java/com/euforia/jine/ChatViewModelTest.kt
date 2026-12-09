@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.euforia.jine.data.model.MessageContent
+import com.euforia.jine.data.model.MessageContent.Sticker
+import com.euforia.jine.data.model.MessageContent.Text
 import com.euforia.jine.data.model.MessageSender
+import com.euforia.jine.data.repository.StickerCatalogException
 import com.euforia.jine.ui.screens.ChatTimings
 import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.CommunicationState
@@ -13,6 +16,7 @@ import com.euforia.jine.ui.screens.GENERIC_DEMO_REPLY
 import com.euforia.jine.ui.screens.StickerBatch
 import com.euforia.jine.ui.screens.StickerBatchType
 import com.euforia.jine.ui.screens.demoReplies
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -100,7 +104,7 @@ class ChatViewModelTest {
         assertTrue(chat.outgoing.all { it.readAt == epoch + 650 })
         tick(950)
         assertEquals(chat.outgoing, batches.single().messages)
-        assertEquals(listOf("dialogue.demo.batch.mixed.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.batch.mixed.01")), chat.replyContents)
     }
 
     @Test
@@ -128,14 +132,14 @@ class ChatViewModelTest {
         tick(500)
         assertEquals(epoch + 1_550, chat.outgoing.last().readAt)
         tick(949)
-        assertTrue(chat.replyKeys.isEmpty())
+        assertTrue(chat.replyContents.isEmpty())
         assertTrue(batches.isEmpty())
         tick(1)
 
         assertEquals(listOf(first.id, second.id, third.id), batches.single().messages.map { it.id })
         assertEquals(chat.outgoing, batches.single().messages)
         assertEquals(StickerBatchType.REPEATED, batches.single().type)
-        assertEquals(listOf("dialogue.demo.batch.repeated.love.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.batch.repeated.love.01")), chat.replyContents)
         assertEquals(listOf(epoch + 2_500), chat.replies.map { it.sentAt })
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
     }
@@ -151,7 +155,7 @@ class ChatViewModelTest {
         send(chat, "ok")
         tick(400)
         assertTrue(batches.isEmpty())
-        assertTrue(chat.replyKeys.isEmpty())
+        assertTrue(chat.replyContents.isEmpty())
         assertNull(chat.outgoing.last().readAt)
         tick(250)
         assertEquals(epoch + 1_850, chat.outgoing.last().readAt)
@@ -161,7 +165,7 @@ class ChatViewModelTest {
 
         assertEquals(listOf("love", "ok"), batches.single().stickerIds)
         assertEquals(StickerBatchType.MIXED, batches.single().type)
-        assertEquals(listOf("dialogue.demo.batch.mixed.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.batch.mixed.01")), chat.replyContents)
         assertEquals(epoch + 2_800, chat.replies.single().sentAt)
     }
 
@@ -180,12 +184,12 @@ class ChatViewModelTest {
         tick(400)
         assertEquals(CommunicationState.RESPONDING, chat.state.communicationState)
         assertTrue(chat.state.canSendSticker)
-        assertEquals(listOf("dialogue.demo.reply.love.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.love.01")), chat.replyContents)
         assertEquals(StickerBatchType.SINGLE, batches.single().type)
         tick(699)
         assertEquals(1, chat.replies.size)
         tick(1)
-        assertEquals(listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.love.01"), Sticker("pchan", "love")), chat.replyContents)
         assertEquals(listOf(epoch + 1_600, epoch + 2_300), chat.replies.map { it.sentAt })
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
     }
@@ -211,8 +215,8 @@ class ChatViewModelTest {
 
         assertEquals(listOf(listOf("love"), listOf("ok")), batches.map { it.stickerIds })
         assertEquals(
-            listOf("dialogue.demo.reply.love.01", "dialogue.demo.reply.love.02", "dialogue.demo.reply.ok.01"),
-            chat.replyKeys
+            listOf(Text("dialogue.demo.reply.love.01"), Sticker("pchan", "love"), Text("dialogue.demo.reply.ok.01")),
+            chat.replyContents
         )
         assertEquals(listOf(epoch + 1_600, epoch + 2_300, epoch + 3_400), chat.replies.map { it.sentAt })
         assertEquals(listOf("test-1", "test-2", "test-3", "test-4", "test-5"), chat.state.messages.drop(3).map { it.id })
@@ -222,7 +226,7 @@ class ChatViewModelTest {
         send(chat, "pien")
         assertEquals(CommunicationState.READING, chat.state.communicationState)
         advanceUntilIdle()
-        assertEquals("dialogue.demo.reply.pien.01", chat.replyKeys.last())
+        assertEquals(Text("dialogue.demo.reply.pien.01"), chat.replyContents.last())
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
     }
 
@@ -252,7 +256,7 @@ class ChatViewModelTest {
         tick(1)
         assertEquals(listOf(listOf("love"), listOf("ok", "gomen", "pien")), batches.map { it.stickerIds })
         assertEquals(listOf(epoch + 1_600, epoch + 2_300, epoch + 4_250), chat.replies.map { it.sentAt })
-        assertEquals("dialogue.demo.batch.mixed.01", chat.replyKeys.last())
+        assertEquals(Text("dialogue.demo.batch.mixed.01"), chat.replyContents.last())
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
     }
 
@@ -281,7 +285,7 @@ class ChatViewModelTest {
         for (id in ids) {
             send(chat, id)
             tick(500)
-            assertTrue(chat.replyKeys.isEmpty())
+            assertTrue(chat.replyContents.isEmpty())
         }
         tick(150)
         assertTrue(chat.outgoing.all { it.isRead })
@@ -292,7 +296,7 @@ class ChatViewModelTest {
         assertEquals(chat.outgoing, batches.single().messages)
         assertEquals(ids.size, chat.outgoing.map { it.id }.distinct().size)
         assertEquals(StickerBatchType.SPAM, batches.single().type)
-        assertEquals(listOf("dialogue.demo.batch.spam.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.batch.spam.01")), chat.replyContents)
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
     }
 
@@ -331,9 +335,9 @@ class ChatViewModelTest {
     fun emptyBlankAndRecoverableRepliesFallBackOncePerBatchAndKeepAcceptingSends() = runTest(dispatcher) {
         val chat = createChat(repliesFor = { batch ->
             when (batch.stickerIds.single()) {
-                "ok" -> listOf(" ", "")
+                "ok" -> listOf(Text(" "), Text(""))
                 "love" -> throw IOException("Reply content unavailable")
-                "pien" -> listOf("", "dialogue.demo.reply.pien.01", " ")
+                "pien" -> listOf(Text(""), Text("dialogue.demo.reply.pien.01"), Text(" "))
                 else -> emptyList()
             }
         })
@@ -344,7 +348,125 @@ class ChatViewModelTest {
         }
         assertEquals(4, batches.size)
         assertTrue(chat.outgoing.all { it.isRead })
-        assertEquals(List(3) { GENERIC_DEMO_REPLY } + "dialogue.demo.reply.pien.01", chat.replyKeys)
+        assertEquals(List(3) { Text(GENERIC_DEMO_REPLY) } + Text("dialogue.demo.reply.pien.01"), chat.replyContents)
+    }
+
+    @Test
+    fun singleStickersAndMixedRepliesUseTheSameTimingAndReceivedMessageFields() = runTest(dispatcher) {
+        val cases = mapOf(
+            "waritodoudemoii" to listOf(Sticker("ame", "kiitenai")),
+            "sorena" to listOf(Sticker("pchan", "sorena")),
+            "saikouka" to listOf(Text("dialogue.demo.reply.saikouka.01"), Sticker("ame", "kanzennakyuutai")),
+            "bujishibou" to listOf(Text("dialogue.demo.reply.bujishibou.01"), Sticker("ame", "aseru"))
+        )
+        val chat = createChat()
+        for ((id, expected) in cases) {
+            val start = epoch + testScheduler.currentTime
+            val previousReplies = chat.replies.size
+            send(chat, id)
+            tick(650)
+            assertEquals(start + 650, chat.outgoing.last().readAt)
+            tick(949)
+            assertEquals(previousReplies, chat.replies.size)
+            tick(1)
+            assertEquals(listOf(expected.first()), chat.replyContents.drop(previousReplies))
+            if (expected.size == 2) {
+                assertEquals(CommunicationState.RESPONDING, chat.state.communicationState)
+                tick(699)
+                assertEquals(previousReplies + 1, chat.replies.size)
+                tick(1)
+            }
+            val replies = chat.replies.drop(previousReplies)
+            assertEquals(expected, replies.map { it.content })
+            assertEquals(expected.indices.map { start + 1_600 + it * 700L }, replies.map { it.sentAt })
+            assertTrue(replies.all { it.sender == MessageSender.AME && it.readAt == null })
+            assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
+        }
+        assertEquals(chat.state.messages.size, chat.state.messages.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun badStickerReplacesTheWholeReactionAndTheNextBatchStillRuns() = runTest(dispatcher) {
+        val invalid = mapOf(
+            "unknown-pack" to Sticker("unknown", "love"),
+            "other-pack" to Sticker("ame", "love"),
+            "empty-id" to Sticker("pchan", ""),
+            "missing-id" to Sticker("ame", "missing"),
+            "broken-catalog" to Sticker("ame", "kiitenai")
+        )
+        val chat = createChat(
+            repliesFor = { batch ->
+                val sticker = invalid[batch.stickerIds.single()]
+                if (sticker == null) listOf(Text("  retained.key  ")) else listOf(Text("partial.key"), sticker)
+            },
+            replyStickerExists = { sticker ->
+                if (sticker.stickerId == "kiitenai") throw StickerCatalogException("ame.json", "Fixture failure")
+                sticker in demoReplyStickers
+            }
+        )
+        for (id in invalid.keys) {
+            val before = chat.replies.size
+            send(chat, id, invalid.keys)
+            tick(1_599)
+            assertEquals(before, chat.replies.size)
+            tick(1)
+            assertEquals(listOf(Text(GENERIC_DEMO_REPLY)), chat.replyContents.drop(before))
+            assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
+        }
+        send(chat, "ok")
+        advanceUntilIdle()
+        assertEquals(List(invalid.size) { Text(GENERIC_DEMO_REPLY) } + Text("  retained.key  "), chat.replyContents)
+    }
+
+    @Test
+    fun eachReplyPackCanWorkWhileTheOtherIsUnavailable() = runTest(dispatcher) {
+        var availablePack = "ame"
+        val chat = createChat(replyStickerExists = { it.packId == availablePack && it in demoReplyStickers })
+        val fallback = Text(GENERIC_DEMO_REPLY)
+        send(chat, "sorena")
+        tick(1_600)
+        send(chat, "waritodoudemoii")
+        tick(1_600)
+        availablePack = "pchan"
+        send(chat, "waritodoudemoii")
+        tick(1_600)
+        send(chat, "sorena")
+        tick(1_600)
+        assertEquals(listOf(fallback, Sticker("ame", "kiitenai"), fallback, Sticker("pchan", "sorena")), chat.replyContents)
+    }
+
+    @Test
+    fun contentsAreResolvedAndValidatedOnceAndSnapshottedBeforePublication() = runTest(dispatcher) {
+        val sticker = Sticker("pchan", "love")
+        val contents = mutableListOf<MessageContent>(Text("first"), sticker)
+        val validated = mutableListOf<Sticker>()
+        val chat = createChat(
+            repliesFor = { contents },
+            replyStickerExists = {
+                validated.add(it)
+                it == sticker
+            }
+        )
+        send(chat, "love")
+        tick(1_600)
+        assertEquals(listOf(Text("first")), chat.replyContents)
+        assertEquals(listOf(sticker), validated)
+        contents.clear()
+        contents.add(Text("changed"))
+        tick(700)
+        assertEquals(listOf(Text("first"), sticker), chat.replyContents)
+        assertEquals(listOf(sticker), validated)
+        assertEquals(1, batches.size)
+    }
+
+    @Test
+    fun cancelledReplyResolutionDoesNotPublishAFallback() = runTest(dispatcher) {
+        val chat = createChat(repliesFor = { throw CancellationException("Fixture cancellation") })
+        send(chat, "ok")
+        advanceUntilIdle()
+        assertTrue(chat.outgoing.single().isRead)
+        assertTrue(chat.replies.isEmpty())
+        assertEquals(1, batches.size)
     }
 
     @Test
@@ -388,11 +510,11 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun clearingBetweenReplyTextsCancelsTheRestAndTheNextBatchRead() = runTest(dispatcher) {
+    fun clearingBetweenReplyEmissionsCancelsTheRestAndTheNextBatchRead() = runTest(dispatcher) {
         val chat = createChat()
         send(chat, "love")
         tick(1_800)
-        assertEquals(listOf("dialogue.demo.reply.love.01"), chat.replyKeys)
+        assertEquals(listOf(Text("dialogue.demo.reply.love.01")), chat.replyContents)
         assertEquals(CommunicationState.RESPONDING, chat.state.communicationState)
         send(chat, "ok")
         assertClearingStopsChat(chat)
@@ -412,7 +534,8 @@ class ChatViewModelTest {
         now: () -> Long = { epoch + dispatcher.scheduler.currentTime },
         timings: ChatTimings = ChatTimings(),
         workerDispatcher: CoroutineDispatcher = dispatcher,
-        repliesFor: (StickerBatch) -> List<String> = ::demoReplies
+        repliesFor: (StickerBatch) -> List<MessageContent> = ::demoReplies,
+        replyStickerExists: (Sticker) -> Boolean = { it in demoReplyStickers }
     ): ChatViewModel {
         var nextId = 0
         val factory = viewModelFactory {
@@ -420,7 +543,7 @@ class ChatViewModelTest {
                 ChatViewModel(timings, now, { "test-${++nextId}" }, {
                     batches.add(it)
                     repliesFor(it)
-                }, workerDispatcher)
+                }, workerDispatcher, replyStickerExists)
             }
         }
         return ViewModelProvider(store, factory)[ChatViewModel::class.java]
@@ -439,5 +562,10 @@ class ChatViewModelTest {
     private val ChatViewModel.state get() = uiState.value
     private val ChatViewModel.outgoing get() = state.messages.filter { it.sender == MessageSender.PCHAN }
     private val ChatViewModel.replies get() = state.messages.drop(3).filter { it.sender == MessageSender.AME }
-    private val ChatViewModel.replyKeys get() = replies.map { (it.content as MessageContent.Text).textKey }
+    private val ChatViewModel.replyContents get() = replies.map { it.content }
+
+    private val demoReplyStickers = setOf(
+        Sticker("ame", "kiitenai"), Sticker("ame", "kanzennakyuutai"), Sticker("ame", "aseru"),
+        Sticker("pchan", "love"), Sticker("pchan", "sorena")
+    )
 }

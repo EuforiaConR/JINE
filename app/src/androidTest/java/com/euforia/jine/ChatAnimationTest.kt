@@ -653,6 +653,47 @@ class ChatAnimationTest {
         assertEquals(listOf(SoundEffect.CLICK), player.effects)
     }
 
+    @Test
+    fun freeTextAndStickerEachPlayOneReceiveAndDoNotReplay() = withHost {
+        val scheduler = TestCoroutineScheduler()
+        val player = RecordingSounds(scheduler)
+        val focus = TestAudioFocus()
+        val chat = attachSoundChat(scheduler, player, focus = focus, includePhone = true)
+        tap(awaitTag(PHONE_JINE_ICON_TAG))
+        settle(5)
+        tap(awaitTag("${PICKER_STICKER_TAG_PREFIX}love"))
+        at(0)
+        at(200)
+        advanceChatTime(scheduler, 1_600)
+        val first = chat.uiState.value.messages.last()
+        assertEquals(MessageContent.Text("dialogue.demo.reply.love.01"), first.content)
+        assertEquals(listOf(1_600L), player.receiveTimes)
+        advanceChatTime(scheduler, 700)
+        val sticker = chat.uiState.value.messages.last()
+        assertEquals(MessageContent.Sticker(PCHAN_PACK_ID, "love"), sticker.content)
+        val effects = listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP, SoundEffect.RECEIVE, SoundEffect.RECEIVE)
+        assertEquals(effects, player.effects)
+        assertEquals(listOf(1_600L, 2_300L), player.receiveTimes)
+
+        onMain {
+            focus.emit(AudioFocusChange.TRANSIENT_LOSS)
+            focus.emit(AudioFocusChange.GAIN)
+        }
+        at(400)
+        drag(boundsOf(awaitTag(CHAT_HISTORY_TAG)), towardEnd = false)
+        settle(5)
+        drag(boundsOf(awaitTag(CHAT_HISTORY_TAG)), towardEnd = true)
+        settle(5)
+        assertEquals(effects, player.effects)
+        tap(awaitTag(JINE_CLOSE_TAG))
+        settle(5)
+        scenario.onActivity { ViewModelProvider(it)[PhoneSettingsViewModel::class.java].setLanguage("en") }
+        tap(awaitTag(PHONE_JINE_ICON_TAG))
+        settle(5)
+        assertTrue(row(sticker.id).find { it.contentDescription?.toString() == "Love forever" } != null)
+        assertEquals(effects, player.effects)
+    }
+
     private fun attachSoundChat(
         scheduler: TestCoroutineScheduler,
         player: RecordingSounds,
@@ -664,7 +705,13 @@ class ChatAnimationTest {
         scenario.onActivity { activity ->
             val dispatcher = StandardTestDispatcher(scheduler)
             val factory = viewModelFactory {
-                initializer { ChatViewModel(now = { scheduler.currentTime }, dispatcher = dispatcher) }
+                initializer {
+                    ChatViewModel(
+                        now = { scheduler.currentTime },
+                        dispatcher = dispatcher,
+                        replyStickerExists = realReplyStickerValidator(activity.applicationContext)
+                    )
+                }
             }
             chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
             val audioFactory = viewModelFactory {

@@ -44,6 +44,8 @@ import com.euforia.jine.core.audio.SoundEffectPlayer
 import com.euforia.jine.core.settings.PhoneSettingsViewModel
 import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.data.model.MessageContent
+import com.euforia.jine.data.model.MessageSender
+import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.repository.DialogueRepository
 import com.euforia.jine.ui.components.CHAT_CHOICE_PANEL_TAG
 import com.euforia.jine.ui.components.CHAT_HISTORY_TAG
@@ -76,6 +78,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -124,6 +127,14 @@ class PhoneNavigationTest {
                 assertSame(originalChat, ViewModelProvider(activity)[ChatViewModel::class.java])
                 assertSame(originalAudio, ViewModelProvider(activity)[AudioSessionViewModel::class.java])
                 assertEquals(history, originalChat.uiState.value.messages)
+            }
+            node("${PICKER_STICKER_TAG_PREFIX}waritodoudemoii").click()
+            awaitNode("Ame's localized free reply") { it.contentDescription?.toString() == "Ignorando" }
+            assertEquals(
+                MessageContent.Sticker("ame", "kiitenai"),
+                originalChat.uiState.value.messages.last().content
+            )
+            scenario.onActivity { activity ->
                 activity.onBackPressedDispatcher.onBackPressed()
             }
             node(PHONE_HOME_TAG)
@@ -284,17 +295,41 @@ class PhoneNavigationTest {
         message("phone-4")
         val beforeBack = phone.effects.toList()
         assertEquals(sentEffects + sentEffects + SoundEffect.RECEIVE, beforeBack)
+        val chat = phone.chat
+        val beforeSettings = phone.messages
         phone.back()
         node(PHONE_HOME_TAG)
+        openSettings()
+        node(SETTINGS_EN_TAG).click()
+        text("Control Panel")
+        setVolume(SETTINGS_MASTER_TAG, 0.5f)
+        setVolume(SETTINGS_SFX_TAG, 0.4f)
         phone.advance(700)
         assertEquals(listOf(
-            MessageContent.Text("dialogue.demo.reply.love.01"), MessageContent.Text("dialogue.demo.reply.love.02")
+            MessageContent.Text("dialogue.demo.reply.love.01"), MessageContent.Sticker(PCHAN_PACK_ID, "love")
         ), phone.messages.takeLast(2).map { it.content })
+        assertEquals(beforeSettings, phone.messages.dropLast(1))
+        assertEquals(MessageSender.AME, phone.messages.last().sender)
+        assertNull(phone.messages.last().readAt)
+        assertEquals("en", phone.settings.uiState.value.language)
+        assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.5f, sfx = 0.4f), phone.settings.uiState.value.volumes)
+        assertEquals(0.25f, phone.musicVolumes.last(), 0f)
+        phone.back()
+        node(PHONE_HOME_TAG)
         openJine()
-        message("phone-5")
+        assertTrue(message("phone-5").visibleSubtree().any { it.contentDescription?.toString() == "Love forever" })
+        assertSame(chat, phone.chat)
         assertEquals(beforeBack, phone.effects)
         assertEquals(listOf(1, 1, 0), phone.musicCounts)
         assertEquals(1, phone.focus.requests)
+
+        node("${PICKER_STICKER_TAG_PREFIX}sorena").click()
+        message("phone-6")
+        assertEquals(beforeBack + sentEffects, phone.effects)
+        phone.advance(1_600)
+        message("phone-7")
+        assertEquals(beforeBack + sentEffects + SoundEffect.RECEIVE, phone.effects)
+        assertEquals(List(3) { 0.2f }, phone.effectVolumes.takeLast(3))
 
         phone.back()
         node(PHONE_HOME_TAG)
@@ -701,7 +736,8 @@ class PhoneNavigationTest {
                 ChatViewModel(
                     now = { scheduler.currentTime },
                     newMessageId = { "phone-${++id}" },
-                    dispatcher = StandardTestDispatcher(scheduler)
+                    dispatcher = StandardTestDispatcher(scheduler),
+                    replyStickerExists = realReplyStickerValidator(InstrumentationRegistry.getInstrumentation().targetContext)
                 )
             }
         }

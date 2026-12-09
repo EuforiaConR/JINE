@@ -1,6 +1,5 @@
 package com.euforia.jine.ui.screens
 
-import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,9 +44,7 @@ import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.Sticker
 import com.euforia.jine.data.model.StickerCatalogs
-import com.euforia.jine.data.model.StickerPack
-import com.euforia.jine.data.repository.StickerCatalogException
-import com.euforia.jine.data.repository.StickerRepository
+import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.ui.components.ChatHeader
 import com.euforia.jine.ui.components.ChatHistory
 import com.euforia.jine.ui.components.ChatScrollbar
@@ -70,7 +67,8 @@ fun ChatScreen(
     val owner = checkNotNull(LocalView.current.findViewTreeViewModelStoreOwner()) {
         "ChatScreen requires a ViewModelStoreOwner"
     }
-    val provider = remember(owner) { ViewModelProvider(owner) }
+    val context = LocalContext.current.applicationContext
+    val provider = remember(owner, context) { ViewModelProvider(owner, ChatViewModel.factory(context)) }
     ChatScreen(provider[ChatViewModel::class.java], language, onStickerSent = onStickerSent)
 }
 
@@ -125,18 +123,7 @@ internal fun rememberChatSounds(
 @Composable
 internal fun rememberStickerCatalogs(): StickerCatalogs {
     val context = LocalContext.current.applicationContext
-    return remember(context) { loadStickerCatalogs { pack -> StickerRepository.load(context, pack) } }
-}
-
-internal fun loadStickerCatalogs(load: (StickerPack) -> List<Sticker>): StickerCatalogs {
-    fun tryLoad(pack: StickerPack): List<Sticker>? = try {
-        load(pack)
-    } catch (error: StickerCatalogException) {
-        Log.e("JineChat", "Could not load ${pack.id} stickers from ${pack.catalogPath}", error)
-        null
-    }
-
-    return StickerCatalogs(pchan = tryLoad(StickerPack.PCHAN), ame = tryLoad(StickerPack.AME))
+    return remember(context) { loadStickerCatalogs(context) }
 }
 
 @Composable
