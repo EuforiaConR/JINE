@@ -20,14 +20,18 @@ import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.model.dialogue.DialogueNode
 import com.euforia.jine.data.model.dialogue.DialogueOption
 import com.euforia.jine.data.model.dialogue.DialogueValidationException
+import com.euforia.jine.data.repository.ChatHistoryRepository
 import com.euforia.jine.ui.screens.ChatInputMode
 import com.euforia.jine.ui.screens.ChatTimings
 import com.euforia.jine.ui.screens.ChatUiState
 import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.CommunicationState
+import com.euforia.jine.ui.screens.initialMessages
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -52,6 +56,8 @@ import java.io.IOException
 class ChatNarrativeTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
+    private val writer = SupervisorJob()
+    private val historyStore = RecordingChatHistoryStore()
     private val stickers = setOf("love", "ok", "gomen")
     private val linear = linearDialogue(SendText("narrative.start"), Wait(700), SendText("narrative.end"), End)
     private var idCalls = 0
@@ -66,6 +72,7 @@ class ChatNarrativeTest {
     fun disposeViewModel() {
         try {
             store.clear()
+            writer.cancel()
             dispatcher.scheduler.runCurrent()
         } finally {
             Dispatchers.resetMain()
@@ -94,6 +101,47 @@ class ChatNarrativeTest {
         assertEquals(listOf(Text("narrative.start"), Text("narrative.end"), Text("dialogue.demo.reply.ok.01")), chat.ameContents)
         assertEquals(listOf("test-1", "test-2", "test-3", "test-4"), chat.state.messages.drop(3).map { it.id })
         assertEquals(initial, chat.state.messages.take(3))
+    }
+
+    @Test
+    fun restoredNarrativeRetainsPublishedMessagesAndReceiptButDropsItsWait() = runTest(dispatcher) {
+        val chat = createChat()
+        val story = DialogueDefinition(
+            "resume-later", "start",
+            mapOf(
+                "start" to DialogueNode(listOf(
+                    SendSticker("love", PCHAN_PACK_ID),
+                    ShowChoices(listOf(DialogueOption("go", "choice", "reply")))
+                )),
+                "reply" to DialogueNode(listOf(SendText("reply"), End))
+            )
+        )
+        assertTrue(chat.requestDialogue(story))
+        runCurrent()
+        val prompt = chat.prompt
+        assertTrue(chat.chooseDialogueOption(prompt.promptId, "go"))
+        tick(650)
+        val confirmed = historyStore.disk
+        val (intro, choice) = confirmed.takeLast(2)
+        assertEquals(Text("choice"), choice.content)
+        assertEquals(MessageSender.PCHAN, choice.sender)
+        assertEquals(650L, choice.readAt)
+        val writes = listOf(
+            HistoryWrite.Append(intro),
+            HistoryWrite.Append(choice.copy(readAt = null)),
+            HistoryWrite.Receipt(choice.id, 650)
+        )
+        assertEquals(writes, historyStore.writes)
+        store.clear()
+        runCurrent()
+
+        val replacement = createChat(now = { error("Restoration should not generate timestamps") })
+        assertFalse(replacement.chooseDialogueOption(prompt.promptId, "go"))
+        tick(5_000)
+        assertEquals(confirmed, replacement.state.messages)
+        assertEquals(ChatInputMode.Stickers, replacement.state.inputMode)
+        assertEquals(CommunicationState.AVAILABLE, replacement.state.communicationState)
+        assertEquals(writes, historyStore.writes)
     }
 
     @Test
@@ -514,17 +562,22 @@ class ChatNarrativeTest {
         now: () -> Long = { dispatcher.scheduler.currentTime },
         id: (Int) -> String = { "test-$it" }
     ): ChatViewModel {
+        val clock = {
+            clockCalls++
+            now()
+        }
+        val history = ChatHistoryRepository(
+            historyStore, CoroutineScope(writer + UnconfinedTestDispatcher(dispatcher.scheduler))
+        ) { initialMessages(clock()) }
         val factory = viewModelFactory {
             initializer {
                 ChatViewModel(
                     timings = timings,
-                    now = {
-                        clockCalls++
-                        now()
-                    },
+                    now = clock,
                     newMessageId = { id(++idCalls) },
                     dispatcher = worker,
-                    replyStickerExists = { it == MessageContent.Sticker(PCHAN_PACK_ID, "love") }
+                    replyStickerExists = { it == MessageContent.Sticker(PCHAN_PACK_ID, "love") },
+                    history = history
                 )
             }
         }

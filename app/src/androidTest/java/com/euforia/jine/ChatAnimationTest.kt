@@ -98,6 +98,7 @@ import com.euforia.jine.ui.theme.JineStickerOverlay
 import com.euforia.jine.ui.theme.JineText
 import com.euforia.jine.ui.theme.LocalChatAnimationSpec
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
@@ -695,6 +696,36 @@ class ChatAnimationTest {
         assertEquals(effects, player.effects)
     }
 
+    @Test
+    fun delayedHistoryIsAlreadyOpaqueAndSilentWhenMounted() {
+        val historical = listOf(sticker("restored-outgoing").copy(readAt = 0), ameSticker("restored-sticker", "love", PCHAN_PACK_ID).copy(readAt = null))
+        val gate = CompletableDeferred<Unit>()
+        val history = TestChatHistory(historical).apply { beforeLoad = { gate.await() } }
+        withHost(history) {
+            val scheduler = TestCoroutineScheduler()
+            val audio = RecordingSounds(scheduler)
+            val chat = attachSoundChat(scheduler, audio, includePhone = true)
+            tap(awaitTag(PHONE_JINE_ICON_TAG))
+            settle(5)
+            assertNull(findTag(CHAT_HISTORY_TAG))
+            onMain { gate.complete(Unit) }
+            at(0)
+            val baseline = row("restored-sticker").pixels().values
+            assertTrue(row("restored-sticker").find { it.contentDescription?.toString() == "Que viva el amor" } != null)
+            at(200)
+            assertTrue(baseline.contentEquals(row("restored-sticker").pixels().values))
+            assertEquals(historical, chat.uiState.value.messages)
+            assertTrue(audio.effects.isEmpty())
+
+            tap(awaitTag("${PICKER_STICKER_TAG_PREFIX}ok"))
+            at(200)
+            at(399)
+            assertEquals(listOf(SoundEffect.CLICK), audio.effects)
+            at(400)
+            assertEquals(listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP), audio.effects)
+        }
+    }
+
     private fun attachSoundChat(
         scheduler: TestCoroutineScheduler,
         player: RecordingSounds,
@@ -710,7 +741,8 @@ class ChatAnimationTest {
                     ChatViewModel(
                         now = { scheduler.currentTime },
                         dispatcher = dispatcher,
-                        replyStickerExists = realReplyStickerValidator(activity.applicationContext)
+                        replyStickerExists = realReplyStickerValidator(activity.applicationContext),
+                        history = chatHistory.repository { scheduler.currentTime }
                     )
                 }
             }
@@ -822,22 +854,26 @@ class ChatAnimationTest {
 
     // Use the real Android view system and its gestures, but deliver Compose frames on demand.
     private lateinit var phoneSettings: TestPhoneSettings
+    private lateinit var chatHistory: TestChatHistory
 
-    private fun withHost(block: () -> Unit) {
+    private fun withHost(history: TestChatHistory = TestChatHistory(), block: () -> Unit) {
         val factory = WindowRecomposerFactory { view ->
             view.createLifecycleAwareWindowRecomposer(clock + motion)
         }
         TestPhoneSettings().use { fixture ->
             phoneSettings = fixture
-            WindowRecomposerPolicy.withFactory(factory) {
-                ActivityScenario.launch(ComponentActivity::class.java).use {
-                    scenario = it
-                    val automation = instrumentation.uiAutomation
-                    automation.serviceInfo = automation.serviceInfo.apply {
-                        flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            history.use {
+                chatHistory = history
+                WindowRecomposerPolicy.withFactory(factory) {
+                    ActivityScenario.launch(ComponentActivity::class.java).use {
+                        scenario = it
+                        val automation = instrumentation.uiAutomation
+                        automation.serviceInfo = automation.serviceInfo.apply {
+                            flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                                AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                        }
+                        block()
                     }
-                    block()
                 }
             }
         }

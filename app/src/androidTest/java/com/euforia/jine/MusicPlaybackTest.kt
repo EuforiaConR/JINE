@@ -102,7 +102,7 @@ class MusicPlaybackTest {
     }
 
     @Test
-    fun recreatedHostRetainsPlayingPositionVolumeAndAnActiveDialogue() {
+    fun recreatedHostRetainsPlayingPositionVolumeAndAnActiveDialogue() = TestChatHistory().use { history ->
         val focus = TestAudioFocus()
         var creations = 0
         var releases = 0
@@ -121,12 +121,15 @@ class MusicPlaybackTest {
                 AudioSessionViewModel(JineAudioManager(music, ChatSoundCoordinator(SilentSoundEffectPlayer), focus))
             }
         }
+        val chatFactory = viewModelFactory {
+            initializer { ChatViewModel(history = history.repository()) }
+        }
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var session: AudioSessionViewModel
             lateinit var chat: ChatViewModel
             fun bind() = scenario.onActivity { activity ->
                 session = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
-                chat = ViewModelProvider(activity)[ChatViewModel::class.java]
+                chat = ViewModelProvider(activity, chatFactory)[ChatViewModel::class.java]
                 val host = session.bindHost(activity.lifecycle)
                 activity.setContent { ChatScreen(chat, audioHost = host) }
             }

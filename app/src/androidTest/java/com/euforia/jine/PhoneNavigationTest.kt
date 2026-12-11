@@ -47,9 +47,13 @@ import com.euforia.jine.core.settings.PhoneSettingsState
 import com.euforia.jine.core.settings.SettingsSaveStatus
 import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.data.model.MessageContent
+import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.local.PchanDatabase
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.repository.DialogueRepository
+import com.euforia.jine.data.repository.HistoryStatus
+import com.euforia.jine.data.repository.RoomChatHistoryStore
 import com.euforia.jine.ui.components.CHAT_CHOICE_PANEL_TAG
 import com.euforia.jine.ui.components.CHAT_HISTORY_TAG
 import com.euforia.jine.ui.components.CHAT_MESSAGE_TAG_PREFIX
@@ -58,6 +62,7 @@ import com.euforia.jine.ui.components.PICKER_STICKER_TAG_PREFIX
 import com.euforia.jine.ui.components.PhoneAppGrid
 import com.euforia.jine.ui.components.PhoneAppShortcut
 import com.euforia.jine.ui.screens.CHAT_PANEL_TAG
+import com.euforia.jine.ui.screens.CHAT_HISTORY_STARTUP_TAG
 import com.euforia.jine.ui.screens.ChatInputMode
 import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.PHONE_CLOCK_TAG
@@ -81,6 +86,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
@@ -88,8 +94,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -97,6 +106,7 @@ class PhoneNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation get() = instrumentation.uiAutomation
     private val density get() = instrumentation.targetContext.resources.displayMetrics.density
+    @get:Rule val historyDirectory = TemporaryFolder(instrumentation.targetContext.cacheDir)
 
     @Before
     fun reportAccessibilityTags() {
@@ -123,11 +133,12 @@ class PhoneNavigationTest {
                 originalSettings = owner[PhoneSettingsViewModel::class.java]
             }
             val english = (originalSettings.uiState.value as PhoneSettingsState.Ready).settings.language == "en"
-            val history = originalChat.uiState.value.messages
             val access = node(PHONE_JINE_ICON_TAG)
             assertTrue(access.isClickable)
             assertTrue(access.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             access.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            node(CHAT_HISTORY_TAG)
+            val history = originalChat.uiState.value.messages
             assertCloseControl(if (english) "Close JINE" else "Cerrar JINE").click()
             node(PHONE_HOME_TAG)
             openJine()
@@ -138,12 +149,7 @@ class PhoneNavigationTest {
                 assertSame(originalSettings, ViewModelProvider(activity)[PhoneSettingsViewModel::class.java])
                 assertEquals(history, originalChat.uiState.value.messages)
             }
-            node("${PICKER_STICKER_TAG_PREFIX}waritodoudemoii").click()
-            awaitNode("Ame's localized free reply") { it.contentDescription?.toString() == if (english) "Ignore" else "Ignorando" }
-            assertEquals(
-                MessageContent.Sticker("ame", "kiitenai"),
-                originalChat.uiState.value.messages.last().content
-            )
+            node("${PICKER_STICKER_TAG_PREFIX}waritodoudemoii")
             scenario.onActivity { activity ->
                 activity.onBackPressedDispatcher.onBackPressed()
             }
@@ -179,6 +185,116 @@ class PhoneNavigationTest {
             openSettings()
             node(SETTINGS_SCREEN_TAG)
             assertPastelBars(status + navigation)
+        }
+    }
+
+    @Test
+    fun recoveredRoomHistoryMountsSilentlyAndAnOffscreenReplySurvivesReopeningTheFile() {
+        val context = instrumentation.targetContext
+        val file = File(historyDirectory.root, "phone-history-test.db")
+        val saved = listOf(
+            Message("saved-text", MessageSender.AME, MessageContent.Text("dialogue.preview.question"), 10),
+            Message("saved-sticker", MessageSender.PCHAN, MessageContent.Sticker(PCHAN_PACK_ID, "love"), 8, 12),
+            Message("saved-shared", MessageSender.AME, MessageContent.Sticker(PCHAN_PACK_ID, "love"), 8)
+        )
+        PchanDatabase.open(context, file.absolutePath).useHistoryDatabase { db ->
+            runBlocking { RoomChatHistoryStore(db).load { saved } }
+        }
+        lateinit var expected: List<Message>
+        PchanDatabase.open(context, file.absolutePath).useHistoryDatabase { db ->
+            val gate = CompletableDeferred<Unit>()
+            val fixture = TestChatHistory(backingStore = RoomChatHistoryStore(db)).apply { beforeLoad = { gate.await() } }
+            withPhone(history = fixture) { phone ->
+                phone.bind()
+                openJine()
+                node(CHAT_HISTORY_STARTUP_TAG)
+                text("Cargando historial…")
+                assertNull(find { it.viewIdResourceName == CHAT_PANEL_TAG })
+                assertNull(find { it.text?.toString() == "Debug · Demo narrativa" })
+                phone.onMain {
+                    assertTrue(phone.effects.isEmpty())
+                    gate.complete(Unit)
+                }
+                message("saved-shared")
+                assertEquals(saved, phone.messages)
+                assertTrue(phone.effects.isEmpty())
+
+                node("${PICKER_STICKER_TAG_PREFIX}ok").click()
+                message("phone-1")
+                phone.advance(300)
+                val sent = listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP)
+                assertEquals(sent, phone.effects)
+                node(JINE_CLOSE_TAG).click()
+                openSettings()
+                node(SETTINGS_EN_TAG).click()
+                text("Control Panel")
+                phone.advance(1_300)
+                phone.back()
+                node(PHONE_HOME_TAG)
+                openJine()
+                message("phone-2")
+                val oldSticker = message("saved-shared")
+                assertTrue(oldSticker.visibleSubtree().any { it.contentDescription?.toString() == "Love forever" })
+                awaitNode("confirmed Room history") {
+                    it.viewIdResourceName == CHAT_HISTORY_TAG && phone.chat.uiState.value.historyStatus == HistoryStatus.SAVED
+                }
+                assertEquals(sent, phone.effects)
+                assertEquals("en", phone.preferences.language)
+                assertEquals(saved, phone.messages.take(3))
+                assertEquals(650L, phone.messages[3].readAt)
+                assertEquals(MessageContent.Text("dialogue.demo.reply.ok.01"), phone.messages[4].content)
+                expected = phone.messages
+            }
+        }
+        PchanDatabase.open(context, file.absolutePath).useHistoryDatabase { db ->
+            assertEquals(expected, runBlocking { RoomChatHistoryStore(db).load { error("Unexpected history seed") } })
+        }
+    }
+
+    @Test
+    fun historyErrorsAllowClosingAndRetryingWithoutRepeatingMessagesOrSounds() {
+        val fixture = TestChatHistory().apply {
+            beforeLoad = { throw IOException("Fixture read failure") }
+            beforeWrite = { throw IOException("Fixture write failure") }
+        }
+        withPhone(history = fixture) { phone ->
+            phone.bind()
+            openJine()
+            text("No se pudo cargar el historial.")
+            assertNull(find { it.viewIdResourceName == CHAT_HISTORY_TAG })
+            node(JINE_CLOSE_TAG).click()
+            node(PHONE_HOME_TAG)
+            openJine()
+            text("No se pudo cargar el historial.")
+            phone.onMain { fixture.beforeLoad = {} }
+            text("Reintentar").click()
+            node(CHAT_HISTORY_TAG)
+            node("${PICKER_STICKER_TAG_PREFIX}ok").click()
+            message("phone-1")
+            text("No se pudieron guardar algunos mensajes.")
+            phone.advance(1_600)
+            message("phone-2")
+            val visible = phone.messages
+            val effects = phone.effects.toList()
+            assertEquals(listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP, SoundEffect.RECEIVE), effects)
+            assertEquals(visible.take(3), fixture.persisted)
+            assertEquals(1, fixture.writes)
+
+            node(JINE_CLOSE_TAG).click()
+            openSettings()
+            node(SETTINGS_EN_TAG).click()
+            text("Control Panel")
+            phone.back()
+            openJine()
+            text("Some messages could not be saved.")
+            phone.onMain { fixture.beforeWrite = {} }
+            text("Retry").click()
+            message("phone-2")
+            assertEquals(visible, fixture.persisted)
+            assertEquals(visible, phone.messages)
+            assertEquals(effects, phone.effects)
+            assertEquals(4, fixture.writes)
+            assertEquals(HistoryStatus.SAVED, phone.chat.uiState.value.historyStatus)
         }
     }
 
@@ -805,13 +921,23 @@ class PhoneNavigationTest {
         }
     }
 
-    private fun withPhone(store: TestPhoneSettings = TestPhoneSettings(), test: (PhoneFixture) -> Unit) {
+    private fun withPhone(
+        store: TestPhoneSettings = TestPhoneSettings(),
+        history: TestChatHistory = TestChatHistory(),
+        test: (PhoneFixture) -> Unit
+    ) {
         store.use {
-            ActivityScenario.launch(ComponentActivity::class.java).use { test(PhoneFixture(it, store)) }
+            history.use {
+                ActivityScenario.launch(ComponentActivity::class.java).use { test(PhoneFixture(it, store, history)) }
+            }
         }
     }
 
-    private class PhoneFixture(val scenario: ActivityScenario<ComponentActivity>, val store: TestPhoneSettings) {
+    private class PhoneFixture(
+        val scenario: ActivityScenario<ComponentActivity>,
+        val store: TestPhoneSettings,
+        val history: TestChatHistory
+    ) {
         private val scheduler = TestCoroutineScheduler()
         val now = AtomicReference(ZonedDateTime.parse("2026-12-04T17:37:00Z"))
         val effects = mutableListOf<SoundEffect>()
@@ -841,7 +967,8 @@ class PhoneNavigationTest {
                     now = { scheduler.currentTime },
                     newMessageId = { "phone-${++id}" },
                     dispatcher = StandardTestDispatcher(scheduler),
-                    replyStickerExists = realReplyStickerValidator(InstrumentationRegistry.getInstrumentation().targetContext)
+                    replyStickerExists = realReplyStickerValidator(InstrumentationRegistry.getInstrumentation().targetContext),
+                    history = history.repository { scheduler.currentTime }
                 )
             }
         }

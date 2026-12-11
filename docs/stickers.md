@@ -8,6 +8,7 @@ JINE mantiene dos paquetes. `stickers/pchan.json` contiene las ocho opciones del
 - `StickerCatalogs` indexa cada paquete por separado. `packId` e `stickerId` determinan la textura y su descripción. Si falla un catálogo, el otro sigue disponible. El historial muestra el aviso localizado cuando la referencia no se puede resolver. El selector y la validación de envío del jugador usan únicamente `pchan`.
 - `ChatMessageItem` decide la presentación a partir del remitente. Cuando Ame envía un sticker de cualquiera de los paquetes, se muestra solo a la izquierda, con **72 dp** y **40 dp** de margen adicional sobre el padding del historial. Cuando P-chan lo envía, aparece a la derecha con su recibo si corresponde. La descripción es accesible y la textura conserva su transparencia y el filtrado de `PixelImage`.
 - El historial usa el fade habitual. Cada sticker nuevo de Ame solicita un solo `jine_recieve.wav` mientras el chat tenga permiso de audio. Al desplazarse o cambiar de idioma se conserva el ID del mensaje. El historial inicial y los mensajes acumulados fuera de una sesión de presentación activa quedan en silencio.
+- Room guarda los stickers del historial mediante el paquete y el ID exactos. Al restaurarlos, el historial vuelve a resolver la textura en el idioma actual y conserva los recibos de P-chan. [Historial de JINE](chat-history.md)
 
 | Remitente | Paquete `ame` | Paquete `pchan` |
 | --- | --- | --- |

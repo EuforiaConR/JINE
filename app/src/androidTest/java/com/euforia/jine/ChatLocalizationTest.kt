@@ -89,6 +89,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.Locale
@@ -100,6 +101,7 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class ChatLocalizationTest {
+    private val historyFixtures = mutableListOf<TestChatHistory>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val previewIds = listOf("preview_greeting", "preview_question", "preview_long_message")
@@ -109,6 +111,9 @@ class ChatLocalizationTest {
     private val gamingEs = "¡Un directo de videojuegos!"
     private val talkingEs = "¡Un directo para conversar!"
     private val longChoiceEs = "Podríamos probar un juego tranquilo, charlar con el público y preparar juntos una lista de ideas para el siguiente directo."
+
+    @After
+    fun closeHistoryFixtures() = historyFixtures.forEach(TestChatHistory::close)
 
     @Before
     fun exposeAccessibilityResourceIds() {
@@ -129,6 +134,7 @@ class ChatLocalizationTest {
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
+                bindIsolatedPublicChat(activity)
                 activity.setStaticChatContent {
                     CompositionLocalProvider(
                         LocalContext provides englishContext,
@@ -727,9 +733,15 @@ class ChatLocalizationTest {
             assertReceivedStickerBounds("Que viva el amor", "timed-8")
             assertEffects(*completedEffects)
 
-            scrollHistoryToBoundary(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, previewIds.first())
+            // Drag above the overlay in both directions. Accessibility paging can align a row to the viewport edge.
+            repeat(4) { swipeHistory(towardEnd = false, finishWithoutFling = true) }
+            awaitValue("first message at the top of the history") {
+                val padding = 10 * context.resources.displayMetrics.density
+                rowInReadingArea(previewIds.first())?.takeIf {
+                    kotlin.math.abs(it.top - scrollbarBounds().top - padding) <= 2f
+                }
+            }
             assertNull(rowInReadingArea("timed-8"))
-            // Drag above the overlay. Android's accessibility scroll can stop once the row is behind it.
             repeat(4) { swipeHistory(towardEnd = true, finishWithoutFling = true) }
             awaitHistoryEnd("timed-8")
             assertReceivedStickerBounds("Que viva el amor", "timed-8")
@@ -1172,10 +1184,11 @@ class ChatLocalizationTest {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var chat: ChatViewModel
             scenario.onActivity { activity ->
+                chat = bindIsolatedPublicChat(activity)
                 activity.setStaticChatContent { ChatScreen(language = language.value) }
             }
             tap(awaitPickerSticker("waritodoudemoii", "Me la pela"))
-            scenario.onActivity { activity -> chat = ViewModelProvider(activity)[ChatViewModel::class.java] }
+            scenario.onActivity { activity -> assertSame(chat, ViewModelProvider(activity)[ChatViewModel::class.java]) }
             val ignore = awaitFreeSticker(chat, AME_PACK_ID, "kiitenai")
             val spanishIgnore = capturePixels(scenario, assertReceivedStickerBounds("Ignorando", ignore.id))
             val beforeEnglish = chat.uiState.value.messages
@@ -1523,20 +1536,33 @@ class ChatLocalizationTest {
             ViewModelProvider(activity, factory)[AudioSessionViewModel::class.java].bindHost(activity.lifecycle)
     }
 
+    private fun bindIsolatedPublicChat(activity: ComponentActivity): ChatViewModel {
+        val fixture = TestChatHistory().also(historyFixtures::add)
+        val factory = viewModelFactory {
+            initializer {
+                ChatViewModel(replyStickerExists = realReplyStickerValidator(context), history = fixture.repository())
+            }
+        }
+        return ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+    }
+
     private fun controlledChatFactory(
         scheduler: TestCoroutineScheduler,
         timings: ChatTimings = ChatTimings(readMs = 800, replyPreparationMs = 600, replyIntervalMs = 500)
     ): ViewModelProvider.Factory {
         var nextId = 0
         val replyStickerExists = realReplyStickerValidator(context)
+        val fixture = TestChatHistory().also(historyFixtures::add)
+        val now = { 1_700_000_000_000L + scheduler.currentTime }
         return viewModelFactory {
             initializer {
                 ChatViewModel(
                     timings = timings,
-                    now = { 1_700_000_000_000L + scheduler.currentTime },
+                    now = now,
                     newMessageId = { "timed-${++nextId}" },
                     dispatcher = StandardTestDispatcher(scheduler),
-                    replyStickerExists = replyStickerExists
+                    replyStickerExists = replyStickerExists,
+                    history = fixture.repository(now)
                 )
             }
         }

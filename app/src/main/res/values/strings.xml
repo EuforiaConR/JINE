@@ -6,6 +6,10 @@
     <string name="chat_window_maximize">Maximizar</string>
     <string name="chat_window_close">Cerrar</string>
     <string name="chat_close_action">Cerrar JINE</string>
+    <string name="chat_history_loading">Cargando historial…</string>
+    <string name="chat_history_read_error">No se pudo cargar el historial.</string>
+    <string name="chat_history_write_error">No se pudieron guardar algunos mensajes.</string>
+    <string name="chat_history_retry">Reintentar</string>
     <string name="chat_ame_avatar">Avatar de Ame-chan</string>
     <string name="chat_message_read">Leído</string>
     <string name="chat_message_unavailable">Mensaje no disponible</string>

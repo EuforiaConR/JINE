@@ -46,6 +46,12 @@ internal fun JineApp(
     language: String = JineLanguageManager.DEFAULT_LANGUAGE,
     onClose: (() -> Unit)? = null
 ) {
+    val chatState by chat.uiState.collectAsStateWithLifecycle()
+    if (!chatState.historyStatus.isReady) {
+        ChatScreen(chat, language = language, audioHost = audioHost, onClose = onClose)
+        return
+    }
+
     val context = LocalContext.current.applicationContext
     val catalogs = rememberStickerCatalogs()
     val chatScreenState = rememberSaveableStateHolder()
@@ -60,7 +66,6 @@ internal fun JineApp(
         return
     }
 
-    val chatState by chat.uiState.collectAsStateWithLifecycle()
     ProvideLocalizedResources(language) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Box(Modifier.weight(1f)) {

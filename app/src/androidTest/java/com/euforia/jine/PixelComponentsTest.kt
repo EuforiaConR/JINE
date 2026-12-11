@@ -27,6 +27,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -300,43 +302,48 @@ class PixelComponentsTest {
     }
 
     private fun assertGalleryIsolation(fixture: TestPhoneSettings) {
-        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-            lateinit var chat: ChatViewModel
-            lateinit var settings: PhoneSettingsViewModel
-            scenario.onActivity {
-                val provider = ViewModelProvider(it)
-                chat = provider[ChatViewModel::class.java]
-                settings = ViewModelProvider(it, fixture.factory)[PhoneSettingsViewModel::class.java]
-                it.setContent { PchanSimulatorApp(chat, settings) }
+        TestChatHistory().use { history ->
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                lateinit var chat: ChatViewModel
+                lateinit var settings: PhoneSettingsViewModel
+                scenario.onActivity {
+                    val factory = viewModelFactory {
+                        initializer { ChatViewModel(history = history.repository()) }
+                    }
+                    chat = ViewModelProvider(it, factory)[ChatViewModel::class.java]
+                    settings = ViewModelProvider(it, fixture.factory)[PhoneSettingsViewModel::class.java]
+                    it.setContent { PchanSimulatorApp(chat, settings) }
+                }
+                val baseline = chat.uiState.value
+                val preferences = settings.uiState.value
+                click(node(PIXEL_DEMO_ENTRY_TAG))
+                node(PIXEL_DEMO_TAG)
+                click(node("demo-button"))
+                awaitNode { it.text?.toString() == "Pulsaciones: 1" }
+                assertTrue(node("demo-slider").performAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
+                    Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.2f) }
+                ))
+                expectProgress("demo-slider", 0.2f)
+                click(node("demo-radio-en"))
+                assertChecked("demo-radio-en", true)
+                val close = node(PIXEL_DEMO_CLOSE_TAG)
+                assertEquals("Cerrar galería de componentes", close.contentDescription.toString())
+                click(close)
+                node(PHONE_HOME_TAG)
+                click(node(PIXEL_DEMO_ENTRY_TAG))
+                awaitNode { it.text?.toString() == "Pulsaciones: 0" }
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                node(PHONE_HOME_TAG)
+                click(node(PHONE_JINE_ICON_TAG))
+                node(JINE_CLOSE_TAG)
+                scenario.onActivity {
+                    assertSame(chat, ViewModelProvider(it)[ChatViewModel::class.java])
+                    assertEquals(baseline, chat.uiState.value)
+                    assertEquals(preferences, settings.uiState.value)
+                }
             }
-            val baseline = chat.uiState.value
-            val preferences = settings.uiState.value
-            click(node(PIXEL_DEMO_ENTRY_TAG))
-            node(PIXEL_DEMO_TAG)
-            click(node("demo-button"))
-            awaitNode { it.text?.toString() == "Pulsaciones: 1" }
-            assertTrue(node("demo-slider").performAction(
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
-                Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.2f) }
-            ))
-            expectProgress("demo-slider", 0.2f)
-            click(node("demo-radio-en"))
-            assertChecked("demo-radio-en", true)
-            val close = node(PIXEL_DEMO_CLOSE_TAG)
-            assertEquals("Cerrar galería de componentes", close.contentDescription.toString())
-            click(close)
-            node(PHONE_HOME_TAG)
-            click(node(PIXEL_DEMO_ENTRY_TAG))
-            awaitNode { it.text?.toString() == "Pulsaciones: 0" }
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            node(PHONE_HOME_TAG)
-            click(node(PHONE_JINE_ICON_TAG))
-            node(JINE_CLOSE_TAG)
-            scenario.onActivity {
-                assertSame(chat, ViewModelProvider(it)[ChatViewModel::class.java])
-                assertEquals(baseline, chat.uiState.value)
-                assertEquals(preferences, settings.uiState.value)
-            }
+            assertTrue(history.writes == 0)
         }
     }
 

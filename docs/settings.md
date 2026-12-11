@@ -6,7 +6,7 @@
 
 `PhoneSettingsViewModel` pertenece a `MainActivity` y expone un solo `StateFlow<PhoneSettingsState>`. El repositorio conserva la edición visible y las escrituras pendientes durante toda la vida del proceso. Compose conserva el destino y la posición de desplazamiento al recrear la Activity.
 
-`DataStorePhoneSettingsStore` usa Preferences DataStore 1.2.1 y un solo archivo interno, `files/datastore/phone_settings.preferences_pb`. Estas preferencias pertenecen a la aplicación. El historial, los diálogos en curso y la posición de la música siguen siendo datos de la sesión en memoria.
+`DataStorePhoneSettingsStore` usa Preferences DataStore 1.2.1 y un solo archivo interno, `files/datastore/phone_settings.preferences_pb`. Estas preferencias pertenecen a la aplicación. Los mensajes confirmados se guardan en Room. Los diálogos activos y la posición de la música viven en memoria durante la sesión. [Historial de JINE](chat-history.md)
 
 | Preferencia | Clave | Tipo | Valor inicial |
 | --- | --- | --- | --- |

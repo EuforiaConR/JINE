@@ -14,8 +14,10 @@ import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.model.dialogue.DialogueOption
+import com.euforia.jine.data.repository.ChatHistoryRepository
 import com.euforia.jine.data.repository.StickerCatalogException
 import com.euforia.jine.data.repository.loadStickerCatalogs
+import com.euforia.jine.data.repository.processChatHistory
 import com.euforia.jine.domain.dialogue.DialogueEngine
 import com.euforia.jine.domain.dialogue.DialogueExecutionException
 import kotlinx.coroutines.CompletableDeferred
@@ -55,7 +57,8 @@ internal class ChatViewModel(
     private val newMessageId: () -> String = { UUID.randomUUID().toString() },
     private val repliesFor: (StickerBatch) -> List<MessageContent> = ::demoReplies,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
-    private val replyStickerExists: (MessageContent.Sticker) -> Boolean = { false }
+    private val replyStickerExists: (MessageContent.Sticker) -> Boolean = { false },
+    private val history: ChatHistoryRepository
 ) : ViewModel() {
     private class PendingSend(var message: Message, val reading: Job)
 
@@ -70,21 +73,46 @@ internal class ChatViewModel(
 
     private data class DialogueAnswer(val choiceId: String, val messageId: String)
 
-    private val _uiState = MutableStateFlow(ChatUiState(messages = initialMessages(now())))
-    val uiState = _uiState.asStateFlow()
-
     // UI events and coroutine continuations share the main thread in production.
+    private val engine = Any()
+    private var communicationState = CommunicationState.AVAILABLE
+    private var inputMode: ChatInputMode = ChatInputMode.Stickers
     private val pendingSends = linkedMapOf<String, PendingSend>()
     private var reactionCoordinator: Job? = null
     private var preparationInvalidated: CompletableDeferred<Unit>? = null
     private var narrativeSession: NarrativeSession? = null
     private var nextPromptNumber = 0L
 
+    private val _uiState = MutableStateFlow(projectUiState())
+    val uiState = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            history.state.collect { refreshUi() }
+        }
+    }
+
+    private fun projectUiState(): ChatUiState {
+        val snapshot = history.state.value
+        return ChatUiState(snapshot.messages, communicationState, inputMode, snapshot.status)
+    }
+
+    private fun refreshUi() {
+        _uiState.value = projectUiState()
+    }
+
+    @MainThread
+    fun retryHistoryRead() = history.retryRead()
+
+    @MainThread
+    fun retryHistoryWrites() = history.retryWrites()
+
+    private fun canUseHistory(): Boolean =
+        viewModelScope.isActive && history.state.value.status.isReady && history.claimEngine(engine)
+
     @MainThread
     fun sendSticker(stickerId: String, validStickerIds: Set<String>): Boolean {
-        if (!viewModelScope.isActive) return false
-        val state = _uiState.value
-        if (!state.canSendSticker) return false
+        if (inputMode != ChatInputMode.Stickers || stickerId !in validStickerIds || !canUseHistory()) return false
         val message = createStickerMessage(stickerId, validStickerIds, newMessageId, now) ?: return false
 
         val reading = viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) {
@@ -102,14 +130,8 @@ internal class ChatViewModel(
         }
 
         // Register and publish the send before starting either job, including with zero delays.
-        _uiState.value = state.copy(
-            messages = state.messages + message,
-            communicationState = if (state.communicationState == CommunicationState.RESPONDING) {
-                CommunicationState.RESPONDING
-            } else {
-                CommunicationState.READING
-            }
-        )
+        if (communicationState != CommunicationState.RESPONDING) communicationState = CommunicationState.READING
+        append(message)
         invalidatedWait?.complete(Unit)
         reading.start()
         newCoordinator?.start()
@@ -118,12 +140,12 @@ internal class ChatViewModel(
 
     @MainThread
     fun requestDialogue(definition: DialogueDefinition): Boolean {
-        if (!viewModelScope.isActive || narrativeSession != null) return false
+        if (narrativeSession != null || !canUseHistory()) return false
         val session = NarrativeSession(definition)
         narrativeSession = session
         if (reactionCoordinator == null) {
             startDialogue(session)
-        } else if (pendingSends.isEmpty() && _uiState.value.communicationState == CommunicationState.RESPONDING) {
+        } else if (pendingSends.isEmpty() && communicationState == CommunicationState.RESPONDING) {
             // This reaction has already committed, and no later batch needs admission.
             hideInput()
         }
@@ -132,11 +154,10 @@ internal class ChatViewModel(
 
     @MainThread
     fun chooseDialogueOption(promptId: String, choiceId: String): Boolean {
-        if (!viewModelScope.isActive) return false
+        if (!viewModelScope.isActive || !history.state.value.status.isReady) return false
         val session = narrativeSession ?: return false
         val prompt = session.prompt ?: return false
-        val state = _uiState.value
-        val mode = state.inputMode as? ChatInputMode.Choices ?: return false
+        val mode = inputMode as? ChatInputMode.Choices ?: return false
         if (session.job?.isActive != true || prompt.id != promptId || mode.promptId != promptId) return false
         val option = prompt.options.firstOrNull { it.id == choiceId } ?: return false
 
@@ -147,7 +168,8 @@ internal class ChatViewModel(
             prompt.answer.completeExceptionally(error)
             return false
         }
-        _uiState.value = state.copy(messages = state.messages + message, inputMode = ChatInputMode.Hidden)
+        inputMode = ChatInputMode.Hidden
+        append(message)
         prompt.answer.complete(DialogueAnswer(choiceId, message.id))
         return true
     }
@@ -162,20 +184,21 @@ internal class ChatViewModel(
     }
 
     private fun markNarrativeRead(messageId: String) {
-        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        val message = history.state.value.messages.firstOrNull { it.id == messageId } ?: return
         if (message.isRead) return
         publishReadMessage(message.copy(readAt = maxOf(message.sentAt, now())))
     }
 
     private fun publishReadMessage(read: Message) {
-        val state = _uiState.value
-        _uiState.value = state.copy(messages = state.messages.map { if (it.id == read.id) read else it })
+        history.markRead(read.id, checkNotNull(read.readAt))
+        refreshUi()
     }
 
     private suspend fun processBatches() {
         try {
             while (pendingSends.isNotEmpty()) {
-                _uiState.value = _uiState.value.copy(communicationState = CommunicationState.READING)
+                communicationState = CommunicationState.READING
+                refreshUi()
                 val batch = awaitPreparedBatch()
                 val contents = resolveReplies(batch)
                 currentCoroutineContext().ensureActive()
@@ -197,7 +220,8 @@ internal class ChatViewModel(
         currentCoroutineContext().ensureActive()
         val session = narrativeSession
         if (session == null) {
-            _uiState.value = _uiState.value.copy(communicationState = CommunicationState.AVAILABLE)
+            communicationState = CommunicationState.AVAILABLE
+            refreshUi()
         } else {
             startDialogue(session)
         }
@@ -229,24 +253,20 @@ internal class ChatViewModel(
 
     private fun publishReply(content: MessageContent) {
         val reply = newMessage(MessageSender.AME, content)
-        val state = _uiState.value
-        _uiState.value = state.copy(
-            messages = state.messages + reply,
-            communicationState = CommunicationState.RESPONDING
-        )
+        communicationState = CommunicationState.RESPONDING
+        append(reply)
     }
 
     private fun hideInput() {
-        _uiState.value = _uiState.value.copy(inputMode = ChatInputMode.Hidden)
+        inputMode = ChatInputMode.Hidden
+        refreshUi()
     }
 
     private fun startDialogue(session: NarrativeSession) {
         val job = viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) { runDialogue(session) }
         session.job = job
-        _uiState.value = _uiState.value.copy(
-            communicationState = CommunicationState.AVAILABLE,
-            inputMode = ChatInputMode.Hidden
-        )
+        communicationState = CommunicationState.AVAILABLE
+        hideInput()
         job.start()
     }
 
@@ -269,14 +289,15 @@ internal class ChatViewModel(
             if (narrativeSession === session) narrativeSession = null
         }
         currentCoroutineContext().ensureActive()
-        _uiState.value = _uiState.value.copy(inputMode = ChatInputMode.Stickers)
+        inputMode = ChatInputMode.Stickers
+        refreshUi()
     }
 
     private suspend fun awaitDialogueChoice(session: NarrativeSession, options: List<DialogueOption>): String {
         val prompt = PendingPrompt("dialogue-prompt-${++nextPromptNumber}", options)
         session.prompt = prompt
-        val mode = ChatInputMode.Choices(prompt.id, options.map { DialogueChoice(it.id, it.textKey) })
-        _uiState.value = _uiState.value.copy(inputMode = mode)
+        inputMode = ChatInputMode.Choices(prompt.id, options.map { DialogueChoice(it.id, it.textKey) })
+        refreshUi()
 
         val answer = prompt.answer.await()
         delay(timings.readMs)
@@ -287,9 +308,12 @@ internal class ChatViewModel(
     }
 
     private fun publishNarrativeMessage(content: MessageContent) {
-        val message = newMessage(MessageSender.AME, content)
-        val state = _uiState.value
-        _uiState.value = state.copy(messages = state.messages + message)
+        append(newMessage(MessageSender.AME, content))
+    }
+
+    private fun append(message: Message) {
+        history.append(message)
+        refreshUi()
     }
 
     private fun newTextMessage(sender: MessageSender, textKey: String) = newMessage(sender, MessageContent.Text(textKey))
@@ -302,6 +326,7 @@ internal class ChatViewModel(
     )
 
     override fun onCleared() {
+        history.releaseEngine(engine)
         narrativeSession?.prompt?.answer?.cancel()
         narrativeSession = null
     }
@@ -344,7 +369,10 @@ internal class ChatViewModel(
             return viewModelFactory {
                 initializer {
                     val catalogs by lazy { loadStickerCatalogs(application) }
-                    ChatViewModel(replyStickerExists = { catalogs.resolve(MessageSender.AME, it) != null })
+                    ChatViewModel(
+                        replyStickerExists = { catalogs.resolve(MessageSender.AME, it) != null },
+                        history = processChatHistory(application) { initialMessages(System.currentTimeMillis()) }
+                    )
                 }
             }
         }

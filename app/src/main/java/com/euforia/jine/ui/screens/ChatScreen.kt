@@ -1,12 +1,18 @@
 package com.euforia.jine.ui.screens
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -22,12 +28,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.findViewTreeViewModelStoreOwner
@@ -37,6 +47,7 @@ import com.euforia.jine.core.audio.ChatSoundEvents
 import com.euforia.jine.core.audio.JineAudioManager
 import com.euforia.jine.core.localization.JineLanguageManager
 import com.euforia.jine.core.localization.ProvideLocalizedResources
+import com.euforia.jine.core.localization.localizedStringResource
 import com.euforia.jine.core.localization.rememberLocalization
 import com.euforia.jine.data.model.Message
 import com.euforia.jine.data.model.MessageContent
@@ -44,6 +55,7 @@ import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.Sticker
 import com.euforia.jine.data.model.StickerCatalogs
+import com.euforia.jine.data.repository.HistoryStatus
 import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.ui.components.ChatHeader
 import com.euforia.jine.ui.components.ChatHistory
@@ -51,13 +63,20 @@ import com.euforia.jine.ui.components.ChatScrollbar
 import com.euforia.jine.ui.components.DialogueChoicePanel
 import com.euforia.jine.ui.components.JINE_UI_SCALE
 import com.euforia.jine.ui.components.JineWindow
+import com.euforia.jine.ui.components.PixelButton
 import com.euforia.jine.ui.components.PixelTiledImage
 import com.euforia.jine.ui.components.StickerPanelStatus
 import com.euforia.jine.ui.components.StickerPicker
 import com.euforia.jine.ui.theme.ChatAnimationSpec
+import com.euforia.jine.ui.theme.JineChatBackground
+import com.euforia.jine.ui.theme.JineText
 import com.euforia.jine.ui.theme.LocalChatAnimationSpec
+import com.euforia.jine.ui.theme.PixelControlSurface
+import com.euforia.jine.ui.theme.ZpixFont
+import com.euforia.jine.ui.theme.pixelFontSize
 
 internal const val CHAT_PANEL_TAG = "chat-sticker-panel"
+internal const val CHAT_HISTORY_STARTUP_TAG = "chat-history-startup"
 
 @Composable
 fun ChatScreen(
@@ -82,6 +101,15 @@ internal fun ChatScreen(
     onStickerSent: (Sticker) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    if (!uiState.historyStatus.isReady) {
+        ChatHistoryStartup(
+            language,
+            loading = uiState.historyStatus == HistoryStatus.LOADING,
+            onRetry = viewModel::retryHistoryRead,
+            onClose = onClose
+        )
+        return
+    }
     val validStickerIds = remember(catalogs.pchan) { catalogs.pchan.orEmpty().map { it.id }.toSet() }
 
     key(viewModel) {
@@ -100,9 +128,48 @@ internal fun ChatScreen(
                 if (viewModel.chooseDialogueOption(promptId, choiceId)) sounds?.onInteractionAccepted()
             },
             sounds = sounds,
-            onClose = onClose
+            onClose = onClose,
+            onRetryHistoryWrites = (viewModel::retryHistoryWrites).takeIf { uiState.historyStatus == HistoryStatus.WRITE_ERROR }
         )
     }
+}
+
+@Composable
+private fun ChatHistoryStartup(language: String, loading: Boolean, onRetry: () -> Unit, onClose: (() -> Unit)?) {
+    ProvideLocalizedResources(language) {
+        JineWindow(
+            modifier = Modifier.semantics {
+                testTagsAsResourceId = true
+                testTag = CHAT_HISTORY_STARTUP_TAG
+            },
+            header = { ChatHeader(closeActionAvailable = onClose != null) },
+            onClose = onClose
+        ) {
+            Column(
+                Modifier.fillMaxSize().background(JineChatBackground).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ChatHistoryNotice(
+                    if (loading) R.string.chat_history_loading else R.string.chat_history_read_error,
+                    onRetry.takeUnless { loading }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatHistoryNotice(@StringRes label: Int, onRetry: (() -> Unit)?) {
+    Text(
+        localizedStringResource(label),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = JineText,
+        textAlign = TextAlign.Center,
+        fontFamily = ZpixFont,
+        fontSize = pixelFontSize(14.sp)
+    )
+    if (onRetry != null) PixelButton(localizedStringResource(R.string.chat_history_retry), onRetry)
 }
 
 @Composable
@@ -134,7 +201,8 @@ internal fun ChatContent(
     onStickerPressed: (Sticker) -> Unit = {},
     onChoicePressed: (promptId: String, choiceId: String) -> Unit = { _, _ -> },
     sounds: ChatSoundEvents? = null,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    onRetryHistoryWrites: (() -> Unit)? = null
 ) {
     val localization = rememberLocalization(language)
     val historyState = rememberLazyListState()
@@ -148,72 +216,82 @@ internal fun ChatContent(
                 scale = JINE_UI_SCALE
             )
 
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val mode = uiState.inputMode
-                val panelIdentity = when (mode) {
-                    ChatInputMode.Stickers, ChatInputMode.Hidden -> mode
-                    is ChatInputMode.Choices -> mode.promptId
-                }
-                val activePanelHeight = remember(panelIdentity) { mutableStateOf<Int?>(null) }
-                val panelHeightPx = if (mode == ChatInputMode.Hidden) 0 else activePanelHeight.value
-                ChatHistory(
-                    messages = uiState.messages,
-                    localization = localization,
-                    catalogs = catalogs,
-                    state = historyState,
-                    viewport = IntSize(constraints.maxWidth, constraints.maxHeight),
-                    panelHeightPx = panelHeightPx,
-                    sounds = sounds
-                )
-                panelHeightPx?.let { measuredHeight ->
-                    val readingHeight = with(LocalDensity.current) {
-                        (constraints.maxHeight - measuredHeight).coerceAtLeast(0).toDp()
+            Column(Modifier.fillMaxSize()) {
+                if (onRetryHistoryWrites != null) {
+                    Column(
+                        Modifier.fillMaxWidth().background(PixelControlSurface).padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ChatHistoryNotice(R.string.chat_history_write_error, onRetryHistoryWrites)
                     }
-                    ChatScrollbar(
-                        listState = historyState,
-                        panelHeightPx = measuredHeight,
-                        modifier = Modifier.align(Alignment.TopEnd).height(readingHeight)
-                    )
                 }
-                if (mode != ChatInputMode.Hidden) {
-                    // A new panel reports its own size even when it matches the previous panel.
-                    // Measurement callbacks keep the state of the panel that created them.
-                    key(panelIdentity) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .heightIn(max = maxHeight * 0.45f)
-                                .onSizeChanged { size -> activePanelHeight.value = size.height }
-                                .semantics {
-                                    if (mode == ChatInputMode.Stickers) {
-                                        testTagsAsResourceId = true
-                                        testTag = CHAT_PANEL_TAG
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val mode = uiState.inputMode
+                    val panelIdentity = when (mode) {
+                        ChatInputMode.Stickers, ChatInputMode.Hidden -> mode
+                        is ChatInputMode.Choices -> mode.promptId
+                    }
+                    val activePanelHeight = remember(panelIdentity) { mutableStateOf<Int?>(null) }
+                    val panelHeightPx = if (mode == ChatInputMode.Hidden) 0 else activePanelHeight.value
+                    ChatHistory(
+                        messages = uiState.messages,
+                        localization = localization,
+                        catalogs = catalogs,
+                        state = historyState,
+                        viewport = IntSize(constraints.maxWidth, constraints.maxHeight),
+                        panelHeightPx = panelHeightPx,
+                        sounds = sounds
+                    )
+                    panelHeightPx?.let { measuredHeight ->
+                        val readingHeight = with(LocalDensity.current) {
+                            (constraints.maxHeight - measuredHeight).coerceAtLeast(0).toDp()
+                        }
+                        ChatScrollbar(
+                            listState = historyState,
+                            panelHeightPx = measuredHeight,
+                            modifier = Modifier.align(Alignment.TopEnd).height(readingHeight)
+                        )
+                    }
+                    if (mode != ChatInputMode.Hidden) {
+                        // A new panel reports its own size even when it matches the previous panel.
+                        // Measurement callbacks keep the state of the panel that created them.
+                        key(panelIdentity) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .heightIn(max = maxHeight * 0.45f)
+                                    .onSizeChanged { size -> activePanelHeight.value = size.height }
+                                    .semantics {
+                                        if (mode == ChatInputMode.Stickers) {
+                                            testTagsAsResourceId = true
+                                            testTag = CHAT_PANEL_TAG
+                                        }
                                     }
-                                }
-                                .pointerInput(Unit) {
-                                    // Hit-test gaps without consuming the panel's own gestures.
-                                    awaitPointerEventScope { while (true) awaitPointerEvent() }
-                                }
-                        ) {
-                            when (mode) {
-                                ChatInputMode.Hidden -> Unit
-                                ChatInputMode.Stickers -> {
-                                    if (catalogs.pchan == null) {
-                                        StickerPanelStatus(R.string.sticker_catalog_error)
-                                    } else {
-                                        StickerPicker(
-                                            stickers = catalogs.pchan,
-                                            onStickerPressed = onStickerPressed,
-                                            descriptionFor = { sticker ->
-                                                localization.translate(sticker.descriptionKey)
-                                            },
-                                            enabled = uiState.canSendSticker,
-                                            language = localization.language
-                                        )
+                                    .pointerInput(Unit) {
+                                        // Hit-test gaps without consuming the panel's own gestures.
+                                        awaitPointerEventScope { while (true) awaitPointerEvent() }
                                     }
+                            ) {
+                                when (mode) {
+                                    ChatInputMode.Hidden -> Unit
+                                    ChatInputMode.Stickers -> {
+                                        if (catalogs.pchan == null) {
+                                            StickerPanelStatus(R.string.sticker_catalog_error)
+                                        } else {
+                                            StickerPicker(
+                                                stickers = catalogs.pchan,
+                                                onStickerPressed = onStickerPressed,
+                                                descriptionFor = { sticker ->
+                                                    localization.translate(sticker.descriptionKey)
+                                                },
+                                                enabled = uiState.canSendSticker,
+                                                language = localization.language
+                                            )
+                                        }
+                                    }
+                                    is ChatInputMode.Choices -> DialogueChoicePanel(mode, localization, onChoicePressed)
                                 }
-                                is ChatInputMode.Choices -> DialogueChoicePanel(mode, localization, onChoicePressed)
                             }
                         }
                     }

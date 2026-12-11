@@ -8,7 +8,12 @@ import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageContent.Sticker
 import com.euforia.jine.data.model.MessageContent.Text
 import com.euforia.jine.data.model.MessageSender
+import com.euforia.jine.data.repository.ChatHistoryRepository
+import com.euforia.jine.data.repository.HistoryStatus
 import com.euforia.jine.data.repository.StickerCatalogException
+import com.euforia.jine.data.model.dialogue.DialogueAction
+import com.euforia.jine.data.model.dialogue.DialogueDefinition
+import com.euforia.jine.data.model.dialogue.DialogueNode
 import com.euforia.jine.ui.screens.ChatTimings
 import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.CommunicationState
@@ -16,10 +21,14 @@ import com.euforia.jine.ui.screens.GENERIC_DEMO_REPLY
 import com.euforia.jine.ui.screens.StickerBatch
 import com.euforia.jine.ui.screens.StickerBatchType
 import com.euforia.jine.ui.screens.demoReplies
+import com.euforia.jine.ui.screens.initialMessages
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -43,6 +52,8 @@ import java.io.IOException
 class ChatViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
+    private val writer = SupervisorJob()
+    private val historyStore = RecordingChatHistoryStore()
     private val validIds = setOf("ok", "saikouka", "pien", "waritodoudemoii", "gomen", "bujishibou", "love", "sorena")
     private val batches = mutableListOf<StickerBatch>()
     private val epoch = 1_700_000_000_000L
@@ -56,6 +67,7 @@ class ChatViewModelTest {
     fun clearViewModel() {
         try {
             store.clear()
+            writer.cancel()
             dispatcher.scheduler.runCurrent()
         } finally {
             Dispatchers.resetMain()
@@ -82,6 +94,69 @@ class ChatViewModelTest {
         assertEquals(initial, chat.state.messages)
         assertEquals(CommunicationState.AVAILABLE, chat.state.communicationState)
         assertTrue(batches.isEmpty())
+        assertTrue(historyStore.writes.isEmpty())
+    }
+
+    @Test
+    fun loadingAndReadErrorRejectActionsBeforeCreatingIdsOrTimestamps() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        historyStore.beforeLoad = { gate.await() }
+        var clockCalls = 0
+        val chat = createChat(now = {
+            clockCalls++
+            epoch
+        })
+        val story = DialogueDefinition("test", "start", mapOf("start" to DialogueNode(listOf(DialogueAction.End))))
+        fun assertRejected(status: HistoryStatus) {
+            assertEquals(status, chat.state.historyStatus)
+            assertTrue(chat.state.messages.isEmpty())
+            assertFalse(chat.sendSticker("ok", validIds))
+            assertFalse(chat.requestDialogue(story))
+            assertFalse(chat.chooseDialogueOption("prompt", "choice"))
+            assertEquals(0, clockCalls)
+            assertTrue(historyStore.writes.isEmpty())
+        }
+        assertRejected(HistoryStatus.LOADING)
+        gate.completeExceptionally(IOException("Fixture read failure"))
+        runCurrent()
+        assertRejected(HistoryStatus.READ_ERROR)
+        historyStore.beforeLoad = {}
+        chat.retryHistoryRead()
+        runCurrent()
+        assertEquals(1, clockCalls)
+        assertEquals(HistoryStatus.SAVED, chat.state.historyStatus)
+        send(chat, "ok")
+        assertEquals("test-1", chat.outgoing.single().id)
+    }
+
+    @Test
+    fun aNewEngineRestoresTheConfirmedPrefixWithoutResumingReadsOrReactions() = runTest(dispatcher) {
+        val chat = createChat()
+        send(chat, "love")
+        tick(1_800)
+        send(chat, "ok")
+        val confirmed = historyStore.disk
+        assertEquals(chat.state.messages, confirmed)
+        assertEquals(
+            listOf(
+                HistoryWrite.Append(chat.outgoing.first().copy(readAt = null)),
+                HistoryWrite.Receipt(chat.outgoing.first().id, epoch + 650),
+                HistoryWrite.Append(chat.replies.single()),
+                HistoryWrite.Append(chat.outgoing.last())
+            ),
+            historyStore.writes
+        )
+        assertNull(chat.outgoing.last().readAt)
+        store.clear()
+        runCurrent()
+
+        val replacement = createChat(now = { error("Restoration should not generate timestamps") })
+        tick(5_000)
+        assertEquals(confirmed, replacement.state.messages)
+        assertEquals(CommunicationState.AVAILABLE, replacement.state.communicationState)
+        assertTrue(replacement.state.canSendSticker)
+        assertEquals(1, historyStore.seeds)
+        assertEquals(4, historyStore.writes.size)
     }
 
     @Test
@@ -538,12 +613,15 @@ class ChatViewModelTest {
         replyStickerExists: (Sticker) -> Boolean = { it in demoReplyStickers }
     ): ChatViewModel {
         var nextId = 0
+        val history = ChatHistoryRepository(
+            historyStore, CoroutineScope(writer + UnconfinedTestDispatcher(dispatcher.scheduler))
+        ) { initialMessages(now()) }
         val factory = viewModelFactory {
             initializer {
                 ChatViewModel(timings, now, { "test-${++nextId}" }, {
                     batches.add(it)
                     repliesFor(it)
-                }, workerDispatcher, replyStickerExists)
+                }, workerDispatcher, replyStickerExists, history)
             }
         }
         return ViewModelProvider(store, factory)[ChatViewModel::class.java]
