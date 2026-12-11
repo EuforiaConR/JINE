@@ -293,13 +293,21 @@ class PixelComponentsTest {
 
     @Test
     fun debugGalleryReturnsByCloseAndBackAndKeepsTheRealChatUntouched() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        TestPhoneSettings().use { fixture ->
+            assertGalleryIsolation(fixture)
+            assertTrue(fixture.writes.isEmpty())
+        }
+    }
+
+    private fun assertGalleryIsolation(fixture: TestPhoneSettings) {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             lateinit var chat: ChatViewModel
             lateinit var settings: PhoneSettingsViewModel
             scenario.onActivity {
                 val provider = ViewModelProvider(it)
                 chat = provider[ChatViewModel::class.java]
-                settings = provider[PhoneSettingsViewModel::class.java]
+                settings = ViewModelProvider(it, fixture.factory)[PhoneSettingsViewModel::class.java]
+                it.setContent { PchanSimulatorApp(chat, settings) }
             }
             val baseline = chat.uiState.value
             val preferences = settings.uiState.value

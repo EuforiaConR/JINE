@@ -59,6 +59,7 @@ import com.euforia.jine.core.audio.MusicPlayer
 import com.euforia.jine.core.audio.SoundEffect
 import com.euforia.jine.core.audio.SoundEffectPlayer
 import com.euforia.jine.core.settings.PhoneSettingsViewModel
+import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.core.localization.ProvideLocalizedResources
 import com.euforia.jine.core.localization.rememberLocalization
 import com.euforia.jine.data.model.AME_PACK_ID
@@ -718,9 +719,9 @@ class ChatAnimationTest {
                 initializer { AudioSessionViewModel(JineAudioManager(NoMusic, ChatSoundCoordinator(player), focus)) }
             }
             val audio = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
-            val settings = ViewModelProvider(activity)[PhoneSettingsViewModel::class.java]
+            val settings = ViewModelProvider(activity, phoneSettings.factory)[PhoneSettingsViewModel::class.java]
             settings.setLanguage(language.value)
-            val host = audio.bindHost(activity.lifecycle)
+            val host = if (includePhone) activity.bindPhoneAudio(audio, settings) else audio.bindHost(activity.lifecycle)
             activity.setContent {
                 CompositionLocalProvider(LocalChatAnimationSpec provides spec) {
                     if (includePhone) {
@@ -820,19 +821,24 @@ class ChatAnimationTest {
     }
 
     // Use the real Android view system and its gestures, but deliver Compose frames on demand.
+    private lateinit var phoneSettings: TestPhoneSettings
+
     private fun withHost(block: () -> Unit) {
         val factory = WindowRecomposerFactory { view ->
             view.createLifecycleAwareWindowRecomposer(clock + motion)
         }
-        WindowRecomposerPolicy.withFactory(factory) {
-            ActivityScenario.launch(ComponentActivity::class.java).use {
-                scenario = it
-                val automation = instrumentation.uiAutomation
-                automation.serviceInfo = automation.serviceInfo.apply {
-                    flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
-                        AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        TestPhoneSettings().use { fixture ->
+            phoneSettings = fixture
+            WindowRecomposerPolicy.withFactory(factory) {
+                ActivityScenario.launch(ComponentActivity::class.java).use {
+                    scenario = it
+                    val automation = instrumentation.uiAutomation
+                    automation.serviceInfo = automation.serviceInfo.apply {
+                        flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    }
+                    block()
                 }
-                block()
             }
         }
     }

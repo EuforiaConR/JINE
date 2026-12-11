@@ -2,7 +2,7 @@
 
 ## Navegación y estado
 
-`MainActivity` es propietaria de `ChatViewModel`, `AudioSessionViewModel` y `PhoneSettingsViewModel`. El simulador abre en Inicio en una nueva sesión. `PchanSimulatorApp` muestra Inicio, JINE o Ajustes según el destino guardado en Compose. La X y Atrás vuelven a Inicio desde cualquiera de las dos aplicaciones internas. En Inicio, Atrás se delega al sistema. [Panel de control](settings.md)
+`MainActivity` es propietaria de `ChatViewModel`, `AudioSessionViewModel` y `PhoneSettingsViewModel`. El proceso recupera idioma y volúmenes de DataStore antes de mostrar Inicio. `PchanSimulatorApp` muestra Inicio, JINE o Ajustes según el destino guardado en Compose. La X y Atrás vuelven a Inicio desde cualquiera de las dos aplicaciones internas. En Inicio, Atrás se delega al sistema. [Panel de control](settings.md)
 
 El estado guardable separado por destino conserva la posición del historial y el seguimiento del final al reabrir JINE. En debug, otro estado guardable conserva el chat real al alternar con la galería de Ame. Atrás, la X y «Volver al chat» cierran primero la galería. Los dos botones narrativos y la galería de Ame se muestran en la variante debug.
 
@@ -12,7 +12,7 @@ Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestiona
 
 ## Escritorio, barras y cabecera
 
-Inicio muestra un solo reloj propio, con la hora del dispositivo en formato `HH:mm`. Se toma una muestra de `ZonedDateTime` al entrar, al reanudar y en cada límite de minuto mientras Inicio está visible. El reloj y la fecha usan Zpix a 46 y 15 sp respectivamente. La fecha sigue el idioma de JINE, con español por defecto e inglés cuando el host lo solicita. Para probarlo, se puede inyectar una fuente de tiempo en `PchanSimulatorApp`.
+Inicio muestra un solo reloj propio, con la hora del dispositivo en formato `HH:mm`. Se toma una muestra de `ZonedDateTime` al entrar, al reanudar y en cada límite de minuto mientras Inicio está visible. El reloj y la fecha usan Zpix a 46 y 15 sp respectivamente. La fecha usa el idioma recuperado de Ajustes desde el primer escritorio. Para probarlo, se puede inyectar una fuente de tiempo en `PchanSimulatorApp`.
 
 El fondo de corazones permanece fijo desde el inicio del área segura. El reloj, la fecha y la cuadrícula comparten el mismo desplazamiento vertical para adaptarse a ventanas de poca altura. `PhoneAppGrid` distribuye los accesos de izquierda a derecha en tres celdas iguales por fila. Cada acceso agrupa el icono y la etiqueta en un botón accesible. JINE y Ajustes ocupan las dos primeras celdas. En ventanas estrechas cada icono se reduce de forma cuadrada si su celda mide menos de 64 dp.
 

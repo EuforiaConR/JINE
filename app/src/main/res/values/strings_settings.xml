@@ -11,4 +11,8 @@
     <string name="settings_language_es" translatable="false">Español</string>
     <string name="settings_language_en" translatable="false">English</string>
     <string name="settings_volume_percent" translatable="false">%1$d%%</string>
+    <string name="settings_loading">Cargando ajustes…</string>
+    <string name="settings_read_error">No se pudieron cargar los ajustes.</string>
+    <string name="settings_write_error">No se pudieron guardar los ajustes. Tus cambios siguen activos en esta sesión.</string>
+    <string name="settings_retry">Reintentar</string>
 </resources>

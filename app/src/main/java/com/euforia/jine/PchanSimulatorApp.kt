@@ -18,9 +18,12 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.euforia.jine.core.audio.JineAudioManager
+import com.euforia.jine.core.settings.PhoneSettingsState
 import com.euforia.jine.core.settings.PhoneSettingsViewModel
+import com.euforia.jine.core.settings.SettingsSaveStatus
 import com.euforia.jine.ui.screens.ChatViewModel
 import com.euforia.jine.ui.screens.SettingsScreen
+import com.euforia.jine.ui.screens.SettingsStartupScreen
 import com.euforia.jine.ui.theme.JineWindowOuter
 import java.time.ZonedDateTime
 
@@ -37,33 +40,41 @@ internal fun PchanSimulatorApp(
 ) {
     var destination by rememberSaveable { mutableStateOf(PhoneDestination.HOME) }
     val screens = rememberSaveableStateHolder()
-    val preferences by settings.uiState.collectAsStateWithLifecycle()
+    val state by settings.uiState.collectAsStateWithLifecycle()
     val goHome = { destination = PhoneDestination.HOME }
-    BackHandler(enabled = destination != PhoneDestination.HOME, onBack = goHome)
 
     Box(
         Modifier.fillMaxSize().background(colorResource(R.color.phone_system_bars)).safeDrawingPadding()
             .semantics { testTagsAsResourceId = true }
     ) {
         Box(Modifier.fillMaxSize().background(JineWindowOuter)) {
-            screens.SaveableStateProvider(destination.name) {
-                when (destination) {
-                    PhoneDestination.HOME -> PhoneDesktop(
-                        preferences.language, now,
-                        onOpenJine = { destination = PhoneDestination.JINE },
-                        onOpenSettings = { destination = PhoneDestination.SETTINGS }
-                    )
-                    PhoneDestination.JINE -> Box(Modifier.fillMaxSize().semantics { testTag = PHONE_JINE_SCREEN_TAG }) {
-                        JineApp(chat, audioHost = audioHost, language = preferences.language, onClose = goHome)
+            when (val current = state) {
+                PhoneSettingsState.Loading -> SettingsStartupScreen()
+                PhoneSettingsState.ReadError -> SettingsStartupScreen(onRetry = settings::retryRead)
+                is PhoneSettingsState.Ready -> {
+                    val preferences = current.settings
+                    BackHandler(enabled = destination != PhoneDestination.HOME, onBack = goHome)
+                    screens.SaveableStateProvider(destination.name) {
+                        when (destination) {
+                            PhoneDestination.HOME -> PhoneDesktop(
+                                preferences.language, now,
+                                onOpenJine = { destination = PhoneDestination.JINE },
+                                onOpenSettings = { destination = PhoneDestination.SETTINGS }
+                            )
+                            PhoneDestination.JINE -> Box(Modifier.fillMaxSize().semantics { testTag = PHONE_JINE_SCREEN_TAG }) {
+                                JineApp(chat, audioHost = audioHost, language = preferences.language, onClose = goHome)
+                            }
+                            PhoneDestination.SETTINGS -> SettingsScreen(
+                                settings = preferences,
+                                onMasterVolume = settings::setMasterVolume,
+                                onMusicVolume = settings::setMusicVolume,
+                                onEffectsVolume = settings::setEffectsVolume,
+                                onLanguage = settings::setLanguage,
+                                onClose = goHome,
+                                onRetrySave = (settings::retrySave).takeIf { current.saving == SettingsSaveStatus.ERROR }
+                            )
+                        }
                     }
-                    PhoneDestination.SETTINGS -> SettingsScreen(
-                        settings = preferences,
-                        onMasterVolume = settings::setMasterVolume,
-                        onMusicVolume = settings::setMusicVolume,
-                        onEffectsVolume = settings::setEffectsVolume,
-                        onLanguage = settings::setLanguage,
-                        onClose = goHome
-                    )
                 }
             }
         }

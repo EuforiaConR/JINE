@@ -42,6 +42,9 @@ import com.euforia.jine.core.audio.MusicPlayer
 import com.euforia.jine.core.audio.SoundEffect
 import com.euforia.jine.core.audio.SoundEffectPlayer
 import com.euforia.jine.core.settings.PhoneSettingsViewModel
+import com.euforia.jine.core.settings.PhoneSettings
+import com.euforia.jine.core.settings.PhoneSettingsState
+import com.euforia.jine.core.settings.SettingsSaveStatus
 import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
@@ -69,12 +72,15 @@ import com.euforia.jine.ui.screens.SETTINGS_MASTER_TAG
 import com.euforia.jine.ui.screens.SETTINGS_MUSIC_TAG
 import com.euforia.jine.ui.screens.SETTINGS_SCREEN_TAG
 import com.euforia.jine.ui.screens.SETTINGS_SFX_TAG
+import com.euforia.jine.ui.screens.SETTINGS_STARTUP_TAG
 import com.euforia.jine.ui.theme.ChatAnimationSpec
 import com.euforia.jine.ui.theme.LocalChatAnimationSpec
 import java.time.ZonedDateTime
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
@@ -107,29 +113,33 @@ class PhoneNavigationTest {
             assertTrue(find { it.viewIdResourceName == CHAT_HISTORY_TAG } == null)
             lateinit var originalChat: ChatViewModel
             lateinit var originalAudio: AudioSessionViewModel
+            lateinit var originalSettings: PhoneSettingsViewModel
             scenario.onActivity { activity ->
                 assertEquals("Pchan Simulator", activity.applicationInfo.loadLabel(activity.packageManager).toString())
                 assertTrue(activity.applicationInfo.loadIcon(activity.packageManager) is AdaptiveIconDrawable)
                 val owner = ViewModelProvider(activity)
                 originalChat = owner[ChatViewModel::class.java]
                 originalAudio = owner[AudioSessionViewModel::class.java]
+                originalSettings = owner[PhoneSettingsViewModel::class.java]
             }
+            val english = (originalSettings.uiState.value as PhoneSettingsState.Ready).settings.language == "en"
             val history = originalChat.uiState.value.messages
             val access = node(PHONE_JINE_ICON_TAG)
             assertTrue(access.isClickable)
             assertTrue(access.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             access.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            assertCloseControl("Cerrar JINE").click()
+            assertCloseControl(if (english) "Close JINE" else "Cerrar JINE").click()
             node(PHONE_HOME_TAG)
             openJine()
             node(CHAT_HISTORY_TAG)
             scenario.onActivity { activity ->
                 assertSame(originalChat, ViewModelProvider(activity)[ChatViewModel::class.java])
                 assertSame(originalAudio, ViewModelProvider(activity)[AudioSessionViewModel::class.java])
+                assertSame(originalSettings, ViewModelProvider(activity)[PhoneSettingsViewModel::class.java])
                 assertEquals(history, originalChat.uiState.value.messages)
             }
             node("${PICKER_STICKER_TAG_PREFIX}waritodoudemoii").click()
-            awaitNode("Ame's localized free reply") { it.contentDescription?.toString() == "Ignorando" }
+            awaitNode("Ame's localized free reply") { it.contentDescription?.toString() == if (english) "Ignore" else "Ignorando" }
             assertEquals(
                 MessageContent.Sticker("ame", "kiitenai"),
                 originalChat.uiState.value.messages.last().content
@@ -169,6 +179,95 @@ class PhoneNavigationTest {
             openSettings()
             node(SETTINGS_SCREEN_TAG)
             assertPastelBars(status + navigation)
+        }
+    }
+
+    @Test
+    fun startupWaitsForSavedLanguageAndKeepsAudioSilentUntilMasterIsRaised() {
+        val read = CompletableDeferred<Unit>()
+        val saved = PhoneSettings("en", ChatAudioVolumes(master = 0f, sfx = 0.35f, bgm = 0.754f))
+        val store = TestPhoneSettings(saved).apply { beforeRead = { read.await() } }
+        withPhone(store) { phone ->
+            phone.bind()
+            node(SETTINGS_STARTUP_TAG)
+            text("Cargando ajustes…")
+            assertNull(find { it.viewIdResourceName == PHONE_HOME_TAG })
+            assertNull(find { it.viewIdResourceName == PHONE_JINE_ICON_TAG })
+            phone.onMain {
+                assertEquals(0, phone.focus.requests)
+                assertEquals(listOf(1, 0, 0), phone.musicCounts)
+                assertTrue(phone.gainsAtMusicStart.isEmpty())
+                assertTrue(store.writes.isEmpty())
+                read.complete(Unit)
+            }
+            text("Friday, December 4")
+            assertNull(find { it.text?.toString() == "viernes, 4 de diciembre" })
+            assertEquals(saved, phone.preferences)
+            openJine()
+            text("Are you there?")
+            node(JINE_CLOSE_TAG).click()
+            openSettings()
+            text("Control Panel")
+            assertVolume(SETTINGS_MASTER_TAG, 0f)
+            assertVolume(SETTINGS_MUSIC_TAG, 0.754f)
+            assertVolume(SETTINGS_SFX_TAG, 0.35f)
+            phone.onMain {
+                assertEquals(0, phone.focus.requests)
+                assertTrue(phone.gainsAtMusicStart.isEmpty())
+                assertTrue(store.writes.isEmpty())
+            }
+            setVolume(SETTINGS_MASTER_TAG, 0.5f)
+            phone.onMain {
+                assertEquals(listOf(0.377f), phone.gainsAtMusicStart)
+                assertEquals(listOf(1, 1, 0), phone.musicCounts)
+                assertEquals(1, phone.focus.requests)
+                assertEquals(saved.copy(volumes = saved.volumes.copy(master = 0.5f)), store.stored)
+            }
+        }
+    }
+
+    @Test
+    fun readAndSaveErrorsOfferExplicitRetryWithoutDroppingTheVisibleEdit() {
+        val store = TestPhoneSettings(PhoneSettings("en")).apply {
+            beforeRead = { throw IOException("Fixture read failure") }
+        }
+        withPhone(store) { phone ->
+            phone.bind()
+            text("No se pudieron cargar los ajustes.")
+            assertNull(find { it.viewIdResourceName == PHONE_HOME_TAG })
+            phone.onMain {
+                assertEquals(0, phone.focus.requests)
+                assertTrue(store.writes.isEmpty())
+                store.beforeRead = {}
+                store.beforeWrite = { throw IOException("Fixture write failure") }
+            }
+            text("Reintentar").click()
+            text("Friday, December 4")
+            openSettings()
+            setVolume(SETTINGS_MUSIC_TAG, 0.77f)
+            val saveWarning = "Could not save settings. Your changes are still active for this session."
+            text(saveWarning)
+            assertVolume(SETTINGS_MUSIC_TAG, 0.77f)
+            assertEquals(0.77f, phone.musicVolumes.last(), 0f)
+            phone.onMain {
+                assertEquals(0.5f, store.stored.volumes.bgm, 0f)
+                store.beforeWrite = {}
+            }
+            node(SETTINGS_CLOSE_TAG).click()
+            openSettings()
+            text(saveWarning)
+            text("Retry").click()
+            assertVolume(SETTINGS_MUSIC_TAG, 0.77f)
+            awaitNode("save warning removed") {
+                it.viewIdResourceName == SETTINGS_SCREEN_TAG &&
+                    it.visibleSubtree().none { node -> node.text?.toString() == saveWarning }
+            }
+            phone.onMain {
+                assertEquals(2, store.reads)
+                assertEquals(listOf(phone.preferences, phone.preferences), store.writes)
+                assertEquals(phone.preferences, store.stored)
+                assertEquals(SettingsSaveStatus.SAVED, (phone.settings.uiState.value as PhoneSettingsState.Ready).saving)
+            }
         }
     }
 
@@ -311,8 +410,8 @@ class PhoneNavigationTest {
         assertEquals(beforeSettings, phone.messages.dropLast(1))
         assertEquals(MessageSender.AME, phone.messages.last().sender)
         assertNull(phone.messages.last().readAt)
-        assertEquals("en", phone.settings.uiState.value.language)
-        assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.5f, sfx = 0.4f), phone.settings.uiState.value.volumes)
+        assertEquals("en", phone.preferences.language)
+        assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.5f, sfx = 0.4f), phone.preferences.volumes)
         assertEquals(0.25f, phone.musicVolumes.last(), 0f)
         phone.back()
         node(PHONE_HOME_TAG)
@@ -408,7 +507,7 @@ class PhoneNavigationTest {
         setVolume(SETTINGS_MUSIC_TAG, 0.754f)
         setVolume(SETTINGS_SFX_TAG, 0.4f)
         phone.onMain {
-            assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.754f, sfx = 0.4f), phone.settings.uiState.value.volumes)
+            assertEquals(ChatAudioVolumes(master = 0.5f, bgm = 0.754f, sfx = 0.4f), phone.preferences.volumes)
             assertEquals(0.377f, phone.musicVolumes.last(), 0.0001f)
             assertEquals(listOf(1, 1, 0), phone.musicCounts)
         }
@@ -446,6 +545,7 @@ class PhoneNavigationTest {
         assertSame(settings, phone.settings)
         assertSame(audio, phone.session)
         assertSame(chat, phone.chat)
+        assertEquals(1, phone.store.reads)
 
         phone.back()
         node(PHONE_HOME_TAG)
@@ -501,7 +601,7 @@ class PhoneNavigationTest {
         text("Añadir sticker de Ame")
         text("Volver al chat").click()
         text("Debug · Sticker dialogue")
-        assertEquals("en", phone.settings.uiState.value.language)
+        assertEquals("en", phone.preferences.language)
 
         val dialogue = DialogueRepository.load(instrumentation.targetContext, JineAssets.Dialogues.AME_STICKERS_DEMO)
         phone.onMain { assertTrue(phone.chat.requestDialogue(dialogue)) }
@@ -705,16 +805,19 @@ class PhoneNavigationTest {
         }
     }
 
-    private fun withPhone(test: (PhoneFixture) -> Unit) {
-        ActivityScenario.launch(ComponentActivity::class.java).use { test(PhoneFixture(it)) }
+    private fun withPhone(store: TestPhoneSettings = TestPhoneSettings(), test: (PhoneFixture) -> Unit) {
+        store.use {
+            ActivityScenario.launch(ComponentActivity::class.java).use { test(PhoneFixture(it, store)) }
+        }
     }
 
-    private class PhoneFixture(val scenario: ActivityScenario<ComponentActivity>) {
+    private class PhoneFixture(val scenario: ActivityScenario<ComponentActivity>, val store: TestPhoneSettings) {
         private val scheduler = TestCoroutineScheduler()
         val now = AtomicReference(ZonedDateTime.parse("2026-12-04T17:37:00Z"))
         val effects = mutableListOf<SoundEffect>()
         val effectVolumes = mutableListOf<Float>()
         val musicVolumes = mutableListOf<Float>()
+        val gainsAtMusicStart = mutableListOf<Float>()
         val focus = TestAudioFocus()
         private var preparations = 0
         private var plays = 0
@@ -728,6 +831,7 @@ class PhoneNavigationTest {
             private set
         lateinit var settings: PhoneSettingsViewModel
             private set
+        val preferences get() = (settings.uiState.value as PhoneSettingsState.Ready).settings
         val messages get() = chat.uiState.value.messages
 
         private val chatFactory = viewModelFactory {
@@ -745,7 +849,10 @@ class PhoneNavigationTest {
             initializer {
                 val music = object : MusicPlayer {
                     override fun prepare() { preparations++ }
-                    override fun play() { plays++ }
+                    override fun play() {
+                        gainsAtMusicStart.add(musicVolumes.last())
+                        plays++
+                    }
                     override fun pause() { pauses++ }
                     override fun setVolume(volume: Float) { musicVolumes.add(volume) }
                     override fun release() = Unit
@@ -765,7 +872,7 @@ class PhoneNavigationTest {
         fun bind() = scenario.onActivity { activity ->
             chat = ViewModelProvider(activity, chatFactory)[ChatViewModel::class.java]
             session = ViewModelProvider(activity, audioFactory)[AudioSessionViewModel::class.java]
-            settings = ViewModelProvider(activity)[PhoneSettingsViewModel::class.java]
+            settings = ViewModelProvider(activity, store.factory)[PhoneSettingsViewModel::class.java]
             val host = activity.bindPhoneAudio(session, settings)
             activity.onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() { systemBacks++ }

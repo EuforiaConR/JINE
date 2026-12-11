@@ -8,4 +8,8 @@
     <string name="settings_music_volume">Music</string>
     <string name="settings_sfx_volume">Sound effects</string>
     <string name="settings_language_section">Language</string>
+    <string name="settings_loading">Loading settings…</string>
+    <string name="settings_read_error">Could not load settings.</string>
+    <string name="settings_write_error">Could not save settings. Your changes are still active for this session.</string>
+    <string name="settings_retry">Retry</string>
 </resources>
