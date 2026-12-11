@@ -48,6 +48,8 @@ import com.euforia.jine.core.settings.SettingsSaveStatus
 import com.euforia.jine.core.settings.bindPhoneAudio
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.model.ActiveFreeReaction
+import com.euforia.jine.data.model.FreeChatCheckpoint
 import com.euforia.jine.data.local.PchanDatabase
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
@@ -247,7 +249,7 @@ class PhoneNavigationTest {
             }
         }
         PchanDatabase.open(context, file.absolutePath).useHistoryDatabase { db ->
-            assertEquals(expected, runBlocking { RoomChatHistoryStore(db).load { error("Unexpected history seed") } })
+            assertEquals(expected, runBlocking { RoomChatHistoryStore(db).load { error("Unexpected history seed") }.messages })
         }
     }
 
@@ -295,6 +297,59 @@ class PhoneNavigationTest {
             assertEquals(effects, phone.effects)
             assertEquals(4, fixture.writes)
             assertEquals(HistoryStatus.SAVED, phone.chat.uiState.value.historyStatus)
+        }
+    }
+
+    @Test
+    fun recoveredFreeReactionSurvivesRotationAndReadsTheNextBatchWhileResponding() {
+        val outgoing = Message("saved-love", MessageSender.PCHAN, MessageContent.Sticker(PCHAN_PACK_ID, "love"), 0, 10)
+        val textReply = Message("saved-text", MessageSender.AME, MessageContent.Text("dialogue.demo.reply.love.01"), 11)
+        val next = Message("queued-ok", MessageSender.PCHAN, MessageContent.Sticker(PCHAN_PACK_ID, "ok"), 12)
+        val lastReply = MessageContent.Sticker(PCHAN_PACK_ID, "love")
+        val checkpoint = FreeChatCheckpoint(
+            4, listOf(next.id), ActiveFreeReaction("saved-reaction", listOf(textReply.content, lastReply), 1)
+        )
+        val history = TestChatHistory(listOf(outgoing, textReply, next), initialCheckpoint = checkpoint)
+        withPhone(history = history) { phone ->
+            phone.bind()
+            node(PHONE_HOME_TAG)
+            phone.advance(300)
+            openJine()
+            message("saved-text")
+            assertTrue(phone.effects.isEmpty())
+            val original = phone.chat
+            phone.scenario.recreate()
+            phone.bind()
+            message("queued-ok")
+            assertSame(original, phone.chat)
+            phone.advance(349)
+            assertNull(phone.messages.single { it.id == next.id }.readAt)
+            phone.advance(1)
+            assertEquals(650L, phone.messages.single { it.id == next.id }.readAt)
+            assertTrue(phone.effects.isEmpty())
+            phone.advance(49)
+            assertEquals(3, phone.messages.size)
+            phone.advance(1)
+            message("phone-1")
+            assertEquals(lastReply, phone.messages.last().content)
+            assertEquals(listOf(SoundEffect.RECEIVE), phone.effects)
+
+            node(JINE_CLOSE_TAG).click()
+            openSettings()
+            node(SETTINGS_EN_TAG).click()
+            text("Control Panel")
+            phone.advance(949)
+            assertEquals(4, phone.messages.size)
+            phone.advance(1)
+            assertEquals(MessageContent.Text("dialogue.demo.reply.ok.01"), phone.messages.last().content)
+            assertEquals(1_650L, phone.messages.last().sentAt)
+            assertEquals(FreeChatCheckpoint(7), history.checkpoint)
+            phone.back()
+            openJine()
+            message("phone-2")
+            assertTrue(message("phone-1").visibleSubtree().any { it.contentDescription?.toString() == "Love forever" })
+            assertEquals(listOf(SoundEffect.RECEIVE), phone.effects)
+            assertEquals(phone.messages, history.persisted)
         }
     }
 

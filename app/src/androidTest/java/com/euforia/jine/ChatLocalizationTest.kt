@@ -47,6 +47,8 @@ import com.euforia.jine.core.localization.ProvideLocalizedResources
 import com.euforia.jine.core.localization.rememberLocalization
 import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.model.ActiveFreeReaction
+import com.euforia.jine.data.model.FreeChatCheckpoint
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
@@ -1217,6 +1219,45 @@ class ChatLocalizationTest {
                 it.sender == MessageSender.AME && it.content == MessageContent.Sticker(packId, id) && it.readAt == null
             }
         }
+
+    @Test
+    fun recoveredStickerWithoutAnAssetKeepsItsIdentityAndShowsTheLocalizedFallback() {
+        val chosen = MessageContent.Sticker(AME_PACK_ID, "removed-in-update")
+        val prior = Message("saved", MessageSender.AME, MessageContent.Text("dialogue.preview.greeting"), 0)
+        val checkpoint = FreeChatCheckpoint(3, activeReaction = ActiveFreeReaction("saved", listOf(prior.content, chosen), 1))
+        val fixture = TestChatHistory(listOf(prior), initialCheckpoint = checkpoint).also(historyFixtures::add)
+        val scheduler = TestCoroutineScheduler()
+        val language = mutableStateOf("es")
+        val factory = viewModelFactory {
+            initializer {
+                ChatViewModel(
+                    history = fixture.repository(),
+                    dispatcher = StandardTestDispatcher(scheduler),
+                    newMessageId = { "recovered" },
+                    repliesFor = { error("A committed reaction cannot be reselected") },
+                    replyStickerExists = { error("A committed sticker cannot be revalidated") }
+                )
+            }
+        }
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            lateinit var chat: ChatViewModel
+            scenario.onActivity { activity ->
+                chat = ViewModelProvider(activity, factory)[ChatViewModel::class.java]
+                activity.setStaticChatContent { ChatScreen(chat, language.value) }
+            }
+            advanceChat(scenario, scheduler, 699)
+            assertEquals(listOf(prior), chat.uiState.value.messages)
+            advanceChat(scenario, scheduler, 1)
+            awaitMessage("Mensaje no disponible", "recovered")
+            val restored = chat.uiState.value.messages
+            assertEquals(chosen, restored.last().content)
+            scenario.onActivity { language.value = "en" }
+            awaitMessage("Message unavailable", "recovered")
+            advanceChat(scenario, scheduler, 1_000)
+            assertEquals(restored, chat.uiState.value.messages)
+            assertEquals(1, fixture.writes)
+        }
+    }
 
     private fun assertReceivedStickerPixels(pack: StickerPack, id: String, spanishLabel: String, englishLabel: String) {
         val language = mutableStateOf("es")

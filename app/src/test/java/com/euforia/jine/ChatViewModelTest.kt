@@ -57,6 +57,7 @@ class ChatViewModelTest {
     private val validIds = setOf("ok", "saikouka", "pien", "waritodoudemoii", "gomen", "bujishibou", "love", "sorena")
     private val batches = mutableListOf<StickerBatch>()
     private val epoch = 1_700_000_000_000L
+    private var nextId = 0
 
     @Before
     fun setMainDispatcher() {
@@ -130,7 +131,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aNewEngineRestoresTheConfirmedPrefixWithoutResumingReadsOrReactions() = runTest(dispatcher) {
+    fun aNewEngineRestoresTheConfirmedPrefixAndCompletesBothPendingGroupsInOrder() = runTest(dispatcher) {
         val chat = createChat()
         send(chat, "love")
         tick(1_800)
@@ -147,16 +148,35 @@ class ChatViewModelTest {
             historyStore.writes
         )
         assertNull(chat.outgoing.last().readAt)
+        assertEquals(4L, historyStore.checkpoint.revision)
         store.clear()
         runCurrent()
 
-        val replacement = createChat(now = { error("Restoration should not generate timestamps") })
-        tick(5_000)
+        val replacement = createChat()
         assertEquals(confirmed, replacement.state.messages)
+        assertEquals(CommunicationState.RESPONDING, replacement.state.communicationState)
+        tick(649)
+        assertNull(replacement.outgoing.last().readAt)
+        tick(1)
+        assertEquals(epoch + 2_450, replacement.outgoing.last().readAt)
+        tick(49)
+        assertEquals(1, replacement.replies.size)
+        tick(1)
+        assertEquals(Sticker("pchan", "love"), replacement.replies.last().content)
+        assertEquals(epoch + 2_500, replacement.replies.last().sentAt)
+        tick(949)
+        assertEquals(2, replacement.replies.size)
+        tick(1)
+        assertEquals(Text("dialogue.demo.reply.ok.01"), replacement.replies.last().content)
+        assertEquals(epoch + 3_450, replacement.replies.last().sentAt)
+        assertEquals(confirmed.map { it.id }, replacement.state.messages.take(confirmed.size).map { it.id })
         assertEquals(CommunicationState.AVAILABLE, replacement.state.communicationState)
         assertTrue(replacement.state.canSendSticker)
         assertEquals(1, historyStore.seeds)
-        assertEquals(4, historyStore.writes.size)
+        assertEquals(7, historyStore.writes.size)
+        assertEquals((1L..7L).toList(), historyStore.freeWrites.map { it.after.revision })
+        assertTrue(historyStore.checkpoint.openMessageIds.isEmpty())
+        assertNull(historyStore.checkpoint.activeReaction)
     }
 
     @Test
@@ -612,7 +632,6 @@ class ChatViewModelTest {
         repliesFor: (StickerBatch) -> List<MessageContent> = ::demoReplies,
         replyStickerExists: (Sticker) -> Boolean = { it in demoReplyStickers }
     ): ChatViewModel {
-        var nextId = 0
         val history = ChatHistoryRepository(
             historyStore, CoroutineScope(writer + UnconfinedTestDispatcher(dispatcher.scheduler))
         ) { initialMessages(now()) }

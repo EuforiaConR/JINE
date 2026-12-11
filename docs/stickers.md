@@ -34,6 +34,8 @@ Los lotes de 2 a 4 envíos producen un único texto. `dialogue.demo.batch.repeat
 
 Cada envío se marca leído a los 650 ms. La preparación dura 950 ms desde que todos los envíos del lote están leídos y se reinicia cuando el lote crece. La primera emisión ocurre a los 1600 ms para un envío aislado, y el resto se publica con 700 ms entre mensajes. Al comenzar una respuesta se cierra su lote. Las nuevas pulsaciones forman el siguiente lote y se leen por separado. Si hay un diálogo narrativo reservado, espera a que terminen las respuestas de los lotes admitidos.
 
+Al reconstruir el motor, los lotes abiertos y la reacción activa se recuperan por separado. Una secuencia ya elegida conserva sus claves de texto y sus referencias a stickers. Por ejemplo, si el primer texto de LOVE ya quedó guardado, tras relanzar solo se emite su sticker pendiente, después de 700 ms. [Historial de JINE](chat-history.md)
+
 `ChatViewModel` guarda una copia de los contenidos de cada reacción y comprueba todos los stickers por paquete e ID antes de publicar el primer mensaje. Su factoría carga los dos catálogos al validar por primera vez, con el contexto de aplicación y con fallos aislados por paquete. Una regla vacía, un fallo recuperable o un sticker inválido sustituye la reacción completa por `dialogue.demo.reply.generic.01`. Las claves y las referencias se localizan al mostrar el historial, de modo que cambiar de idioma conserva los mensajes y sus recibos.
 
 ## Demos en Android Studio

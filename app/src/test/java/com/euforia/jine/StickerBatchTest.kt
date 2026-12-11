@@ -1,11 +1,13 @@
 package com.euforia.jine
 
 import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.model.FreeChatCheckpoint
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageContent.Sticker
 import com.euforia.jine.data.model.MessageContent.Text
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
+import com.euforia.jine.data.repository.HistoryState
 import com.euforia.jine.ui.screens.ChatTimings
 import com.euforia.jine.ui.screens.StickerBatch
 import com.euforia.jine.ui.screens.StickerBatchType
@@ -75,6 +77,17 @@ class StickerBatchTest {
         assertEquals(listOf(first, second), batch.messages)
         assertEquals(listOf("send-1", "send-2"), batch.messages.map { it.id })
         assertEquals(listOf("love", "love"), batch.stickerIds)
+    }
+
+    @Test
+    fun recoveredBatchUsesOnlyOpenIdsAndKeepsSpamThresholdWithBackwardTimestamps() {
+        val old = message("older", "love", 5)
+        val pending = List(5) { message("pending-$it", if (it == 4) "ok" else "love", 100L - it) }
+        val state = HistoryState(listOf(old) + pending, checkpoint = FreeChatCheckpoint(10, pending.map { it.id }))
+        val recovered = StickerBatch(state.openMessages())
+        assertEquals(pending, recovered.messages)
+        assertEquals(StickerBatchType.SPAM, recovered.type)
+        assertEquals(listOf(Text("dialogue.demo.batch.spam.01")), demoReplies(recovered))
     }
 
     @Test

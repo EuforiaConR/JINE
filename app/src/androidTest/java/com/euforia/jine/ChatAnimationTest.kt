@@ -64,6 +64,8 @@ import com.euforia.jine.core.localization.ProvideLocalizedResources
 import com.euforia.jine.core.localization.rememberLocalization
 import com.euforia.jine.data.model.AME_PACK_ID
 import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.model.ActiveFreeReaction
+import com.euforia.jine.data.model.FreeChatCheckpoint
 import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
 import com.euforia.jine.data.model.PCHAN_PACK_ID
@@ -697,10 +699,12 @@ class ChatAnimationTest {
     }
 
     @Test
-    fun delayedHistoryIsAlreadyOpaqueAndSilentWhenMounted() {
+    fun delayedHistoryIsAlreadyOpaqueAndSilentUntilTheRecoveredReactionPublishes() {
         val historical = listOf(sticker("restored-outgoing").copy(readAt = 0), ameSticker("restored-sticker", "love", PCHAN_PACK_ID).copy(readAt = null))
         val gate = CompletableDeferred<Unit>()
-        val history = TestChatHistory(historical).apply { beforeLoad = { gate.await() } }
+        val pending = MessageContent.Sticker(AME_PACK_ID, "aseru")
+        val checkpoint = FreeChatCheckpoint(3, activeReaction = ActiveFreeReaction("restored", listOf(historical.last().content, pending), 1))
+        val history = TestChatHistory(historical, initialCheckpoint = checkpoint).apply { beforeLoad = { gate.await() } }
         withHost(history) {
             val scheduler = TestCoroutineScheduler()
             val audio = RecordingSounds(scheduler)
@@ -717,12 +721,18 @@ class ChatAnimationTest {
             assertEquals(historical, chat.uiState.value.messages)
             assertTrue(audio.effects.isEmpty())
 
+            advanceChatTime(scheduler, 699)
+            assertTrue(audio.effects.isEmpty())
+            advanceChatTime(scheduler, 1)
+            assertEquals(pending, chat.uiState.value.messages.last().content)
+            assertEquals(listOf(SoundEffect.RECEIVE), audio.effects)
+
             tap(awaitTag("${PICKER_STICKER_TAG_PREFIX}ok"))
             at(200)
             at(399)
-            assertEquals(listOf(SoundEffect.CLICK), audio.effects)
+            assertEquals(listOf(SoundEffect.RECEIVE, SoundEffect.CLICK), audio.effects)
             at(400)
-            assertEquals(listOf(SoundEffect.CLICK, SoundEffect.SEND_STAMP), audio.effects)
+            assertEquals(listOf(SoundEffect.RECEIVE, SoundEffect.CLICK, SoundEffect.SEND_STAMP), audio.effects)
         }
     }
 

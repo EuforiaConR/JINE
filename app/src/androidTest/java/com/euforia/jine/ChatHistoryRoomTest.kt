@@ -4,6 +4,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.euforia.jine.data.local.HistoryMetadataEntity
+import com.euforia.jine.data.local.FreeChatHeader
 import com.euforia.jine.data.local.PchanDatabase
 import com.euforia.jine.data.local.toEntity
 import com.euforia.jine.data.model.Message
@@ -39,11 +40,11 @@ class ChatHistoryRoomTest {
             expectStorageFailure { store.load { welcome + welcome.first() } }
             assertTrue(db.historyDao().messages().isEmpty())
             assertTrue(db.historyDao().metadata().isEmpty())
-            assertEquals(welcome, store.load { welcome })
+            assertEquals(welcome, store.load { welcome }.messages)
             assertEquals(listOf(HistoryMetadataEntity()), db.historyDao().metadata())
         }
         open().useHistoryDatabase { db ->
-            assertEquals(welcome, RoomChatHistoryStore(db).load { error("Unexpected seed") })
+            assertEquals(welcome, RoomChatHistoryStore(db).load { error("Unexpected seed") }.messages)
         }
     }
 
@@ -52,7 +53,8 @@ class ChatHistoryRoomTest {
         open().useHistoryDatabase { db ->
             val dao = db.historyDao()
             dao.initialize(HistoryMetadataEntity())
-            assertTrue(RoomChatHistoryStore(db).load { error("Unexpected seed") }.isEmpty())
+            db.freeChatDao().insertHeader(FreeChatHeader())
+            assertTrue(RoomChatHistoryStore(db).load { error("Unexpected seed") }.messages.isEmpty())
         }
         val other = File(temp.root, "unmarked.db")
         PchanDatabase.open(context, other.absolutePath).useHistoryDatabase { db ->
@@ -94,7 +96,7 @@ class ChatHistoryRoomTest {
             assertEquals(original, db.historyDao().messages())
         }
         open().useHistoryDatabase { db ->
-            assertEquals(expected, RoomChatHistoryStore(db).load { error("Unexpected seed") })
+            assertEquals(expected, RoomChatHistoryStore(db).load { error("Unexpected seed") }.messages)
             assertEquals(expected.indices.map { it + 1L }, db.historyDao().messages().map { it.sequence })
         }
     }

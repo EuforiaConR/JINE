@@ -15,6 +15,7 @@ import com.euforia.jine.data.model.PCHAN_PACK_ID
 import com.euforia.jine.data.model.dialogue.DialogueDefinition
 import com.euforia.jine.data.model.dialogue.DialogueOption
 import com.euforia.jine.data.repository.ChatHistoryRepository
+import com.euforia.jine.data.repository.HistoryStatus
 import com.euforia.jine.data.repository.StickerCatalogException
 import com.euforia.jine.data.repository.loadStickerCatalogs
 import com.euforia.jine.data.repository.processChatHistory
@@ -58,10 +59,9 @@ internal class ChatViewModel(
     private val repliesFor: (StickerBatch) -> List<MessageContent> = ::demoReplies,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val replyStickerExists: (MessageContent.Sticker) -> Boolean = { false },
-    private val history: ChatHistoryRepository
+    private val history: ChatHistoryRepository,
+    private val newReactionId: () -> String = { UUID.randomUUID().toString() }
 ) : ViewModel() {
-    private class PendingSend(var message: Message, val reading: Job)
-
     private class NarrativeSession(val definition: DialogueDefinition) {
         var job: Job? = null
         var prompt: PendingPrompt? = null
@@ -77,7 +77,8 @@ internal class ChatViewModel(
     private val engine = Any()
     private var communicationState = CommunicationState.AVAILABLE
     private var inputMode: ChatInputMode = ChatInputMode.Stickers
-    private val pendingSends = linkedMapOf<String, PendingSend>()
+    private var engineActivated = false
+    private val pendingReads = linkedMapOf<String, Job>()
     private var reactionCoordinator: Job? = null
     private var preparationInvalidated: CompletableDeferred<Unit>? = null
     private var narrativeSession: NarrativeSession? = null
@@ -88,13 +89,39 @@ internal class ChatViewModel(
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            history.state.collect { refreshUi() }
+            history.state.collect {
+                activateIfReady()
+                refreshUi()
+            }
         }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            history.engineOwner.collect { if (it == null) activateIfReady() }
+        }
+    }
+
+    private fun activateIfReady() {
+        if (engineActivated || !viewModelScope.isActive || !history.state.value.status.isReady || !history.claimEngine(engine)) {
+            return
+        }
+        val snapshot = history.state.value
+        val checkpoint = snapshot.checkpoint
+        communicationState = when {
+            checkpoint.activeReaction != null -> CommunicationState.RESPONDING
+            checkpoint.openMessageIds.isNotEmpty() -> CommunicationState.READING
+            else -> CommunicationState.AVAILABLE
+        }
+        val reads = snapshot.openMessages().filterNot { it.isRead }.map { registerRead(it.id) }
+        val coordinator = if (communicationState != CommunicationState.AVAILABLE) registerCoordinator() else null
+        engineActivated = true
+        refreshUi()
+        reads.forEach { it.start() }
+        coordinator?.start()
     }
 
     private fun projectUiState(): ChatUiState {
         val snapshot = history.state.value
-        return ChatUiState(snapshot.messages, communicationState, inputMode, snapshot.status)
+        val status = if (snapshot.status.isReady && !engineActivated) HistoryStatus.LOADING else snapshot.status
+        return ChatUiState(snapshot.messages, communicationState, inputMode, status)
     }
 
     private fun refreshUi() {
@@ -108,35 +135,43 @@ internal class ChatViewModel(
     fun retryHistoryWrites() = history.retryWrites()
 
     private fun canUseHistory(): Boolean =
-        viewModelScope.isActive && history.state.value.status.isReady && history.claimEngine(engine)
+        engineActivated && viewModelScope.isActive && history.engineOwner.value === engine
 
     @MainThread
     fun sendSticker(stickerId: String, validStickerIds: Set<String>): Boolean {
-        if (inputMode != ChatInputMode.Stickers || stickerId !in validStickerIds || !canUseHistory()) return false
+        if (inputMode != ChatInputMode.Stickers || stickerId.isBlank() || !canUseHistory()) return false
         val message = createStickerMessage(stickerId, validStickerIds, newMessageId, now) ?: return false
 
-        val reading = viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) {
-            delay(timings.readMs)
-            ensureActive()
-            markStickerRead(message.id)
-        }
+        val reading = registerRead(message.id)
         val invalidatedWait = preparationInvalidated
-        pendingSends[message.id] = PendingSend(message, reading)
-        val newCoordinator = if (reactionCoordinator == null) {
-            viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) { processBatches() }
-                .also { reactionCoordinator = it }
-        } else {
-            null
-        }
+        val newCoordinator = if (reactionCoordinator == null) registerCoordinator() else null
 
         // Register and publish the send before starting either job, including with zero delays.
         if (communicationState != CommunicationState.RESPONDING) communicationState = CommunicationState.READING
-        append(message)
+        history.acceptFreeSticker(message)
+        refreshUi()
         invalidatedWait?.complete(Unit)
         reading.start()
         newCoordinator?.start()
         return true
     }
+
+    private fun registerRead(messageId: String): Job =
+        viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) {
+            try {
+                delay(timings.readMs)
+                ensureActive()
+                val message = history.state.value.messages.first { it.id == messageId }
+                history.readFreeSticker(message.id, maxOf(message.sentAt, now()))
+                refreshUi()
+            } finally {
+                pendingReads.remove(messageId)
+            }
+        }.also { pendingReads[messageId] = it }
+
+    private fun registerCoordinator(): Job =
+        viewModelScope.launch(dispatcher, start = CoroutineStart.LAZY) { processBatches() }
+            .also { reactionCoordinator = it }
 
     @MainThread
     fun requestDialogue(definition: DialogueDefinition): Boolean {
@@ -145,7 +180,7 @@ internal class ChatViewModel(
         narrativeSession = session
         if (reactionCoordinator == null) {
             startDialogue(session)
-        } else if (pendingSends.isEmpty() && communicationState == CommunicationState.RESPONDING) {
+        } else if (history.state.value.checkpoint.openMessageIds.isEmpty() && communicationState == CommunicationState.RESPONDING) {
             // This reaction has already committed, and no later batch needs admission.
             hideInput()
         }
@@ -154,7 +189,7 @@ internal class ChatViewModel(
 
     @MainThread
     fun chooseDialogueOption(promptId: String, choiceId: String): Boolean {
-        if (!viewModelScope.isActive || !history.state.value.status.isReady) return false
+        if (!canUseHistory()) return false
         val session = narrativeSession ?: return false
         val prompt = session.prompt ?: return false
         val mode = inputMode as? ChatInputMode.Choices ?: return false
@@ -174,15 +209,6 @@ internal class ChatViewModel(
         return true
     }
 
-    private fun markStickerRead(messageId: String) {
-        val send = pendingSends[messageId] ?: return
-        val message = send.message
-        if (message.isRead) return
-        val read = message.copy(readAt = maxOf(message.sentAt, now()))
-        send.message = read
-        publishReadMessage(read)
-    }
-
     private fun markNarrativeRead(messageId: String) {
         val message = history.state.value.messages.firstOrNull { it.id == messageId } ?: return
         if (message.isRead) return
@@ -196,23 +222,35 @@ internal class ChatViewModel(
 
     private suspend fun processBatches() {
         try {
-            while (pendingSends.isNotEmpty()) {
+            while (true) {
+                val checkpoint = history.state.value.checkpoint
+                val active = checkpoint.activeReaction
+                if (active != null) {
+                    delay(timings.replyIntervalMs)
+                    currentCoroutineContext().ensureActive()
+                    val reply = newMessage(MessageSender.AME, active.contents[active.nextIndex])
+                    history.publishNextFreeReply(active.id, active.nextIndex, reply)
+                    refreshUi()
+                    continue
+                }
+                if (checkpoint.openMessageIds.isEmpty()) break
+
                 communicationState = CommunicationState.READING
                 refreshUi()
                 val batch = awaitPreparedBatch()
                 val contents = resolveReplies(batch)
                 currentCoroutineContext().ensureActive()
+                val batchIds = batch.messages.map { it.id }
+                if (batchIds != history.state.value.checkpoint.openMessageIds) continue
 
                 // Close admission for a requested dialogue at the same boundary that commits the batch.
-                pendingSends.clear()
                 if (narrativeSession != null) hideInput()
                 currentCoroutineContext().ensureActive()
-                publishReply(contents.first())
-                for (content in contents.drop(1)) {
-                    delay(timings.replyIntervalMs)
-                    currentCoroutineContext().ensureActive()
-                    publishReply(content)
-                }
+                val reply = newMessage(MessageSender.AME, contents.first())
+                val reactionId = if (contents.size > 1) newReactionId() else null
+                communicationState = CommunicationState.RESPONDING
+                history.commitFreeReaction(batchIds, contents, reactionId, reply)
+                refreshUi()
             }
         } finally {
             reactionCoordinator = null
@@ -229,13 +267,12 @@ internal class ChatViewModel(
 
     private suspend fun awaitPreparedBatch(): StickerBatch {
         while (true) {
-            val unread = pendingSends.values.filter { !it.message.isRead }
-            if (unread.isNotEmpty()) {
-                unread.map { it.reading }.joinAll()
+            if (pendingReads.isNotEmpty()) {
+                pendingReads.values.toList().joinAll()
                 continue
             }
 
-            val preparedCount = pendingSends.size
+            val preparedIds = history.state.value.checkpoint.openMessageIds
             val invalidated = CompletableDeferred<Unit>()
             preparationInvalidated = invalidated
             try {
@@ -244,17 +281,11 @@ internal class ChatViewModel(
                 preparationInvalidated = null
             }
             currentCoroutineContext().ensureActive()
-            // Only this coordinator removes sends. A changed count also detects arrivals at the timeout.
-            if (pendingSends.size == preparedCount) {
-                return StickerBatch(pendingSends.values.map { it.message }, timings.spamThreshold)
+            val snapshot = history.state.value
+            if (snapshot.checkpoint.openMessageIds == preparedIds) {
+                return StickerBatch(snapshot.openMessages(), timings.spamThreshold)
             }
         }
-    }
-
-    private fun publishReply(content: MessageContent) {
-        val reply = newMessage(MessageSender.AME, content)
-        communicationState = CommunicationState.RESPONDING
-        append(reply)
     }
 
     private fun hideInput() {

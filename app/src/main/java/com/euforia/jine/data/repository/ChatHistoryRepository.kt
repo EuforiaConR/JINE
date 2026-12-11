@@ -1,7 +1,9 @@
 package com.euforia.jine.data.repository
 
 import androidx.annotation.MainThread
+import com.euforia.jine.data.model.FreeChatCheckpoint
 import com.euforia.jine.data.model.Message
+import com.euforia.jine.data.model.MessageContent
 import com.euforia.jine.data.model.MessageSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,8 +23,14 @@ internal enum class HistoryStatus {
 
 internal data class HistoryState(
     val messages: List<Message> = emptyList(),
-    val status: HistoryStatus = HistoryStatus.LOADING
-)
+    val status: HistoryStatus = HistoryStatus.LOADING,
+    val checkpoint: FreeChatCheckpoint = FreeChatCheckpoint()
+) {
+    fun openMessages(): List<Message> {
+        val ids = checkpoint.openMessageIds.toSet()
+        return messages.filter { it.id in ids }
+    }
+}
 
 /** Owns the visible history and the write queue. Callers and coroutine continuations share Main. */
 @MainThread
@@ -32,15 +40,16 @@ internal class ChatHistoryRepository(
     private val initialMessages: () -> List<Message>
 ) {
     private sealed interface Write {
-        data class Append(val message: Message) : Write
-        data class MarkRead(val id: String, val readAt: Long) : Write
+        data class Narrative(val effect: HistoryEffect) : Write
+        data class Free(val write: FreeChatWrite) : Write
     }
 
     private val current = MutableStateFlow(HistoryState())
     val state = current.asStateFlow()
     private val pending = ArrayDeque<Write>()
     private val wakeWriter = Channel<Unit>(Channel.CONFLATED)
-    private var activeEngine: Any? = null
+    private val activeEngine = MutableStateFlow<Any?>(null)
+    val engineOwner = activeEngine.asStateFlow()
 
     init {
         load()
@@ -50,32 +59,47 @@ internal class ChatHistoryRepository(
     }
 
     fun claimEngine(engine: Any): Boolean {
-        if (activeEngine == null) activeEngine = engine
-        return activeEngine === engine
+        if (activeEngine.value == null) activeEngine.value = engine
+        return activeEngine.value === engine
     }
 
     fun releaseEngine(engine: Any) {
-        if (activeEngine === engine) activeEngine = null
+        if (activeEngine.value === engine) activeEngine.value = null
     }
 
     fun append(message: Message) {
         val snapshot = current.value
         check(snapshot.status.isReady)
-        check(snapshot.messages.none { it.id == message.id }) { "Duplicate message ID" }
-        publish(Write.Append(message), snapshot.messages + message)
+        val effect = HistoryEffect.Append(message)
+        publish(Write.Narrative(effect), snapshot.copy(messages = snapshot.messages.applyEffect(effect)))
     }
 
     fun markRead(id: String, readAt: Long) {
         val snapshot = current.value
         check(snapshot.status.isReady)
-        val index = snapshot.messages.indexOfFirst { it.id == id }
-        check(index >= 0) { "Read receipt for a missing message" }
-        val message = snapshot.messages[index]
-        check(message.sender == MessageSender.PCHAN && readAt >= message.sentAt)
-        if (message.isRead) return
-        val messages = snapshot.messages.toMutableList()
-        messages[index] = message.copy(readAt = readAt)
-        publish(Write.MarkRead(id, readAt), messages)
+        val effect = HistoryEffect.Receipt(id, readAt)
+        val messages = snapshot.messages.applyEffect(effect)
+        if (messages !== snapshot.messages) publish(Write.Narrative(effect), snapshot.copy(messages = messages))
+    }
+
+    fun acceptFreeSticker(message: Message) = publishFree(FreeChatStep.Accept(message))
+
+    fun readFreeSticker(id: String, readAt: Long) = publishFree(FreeChatStep.Read(id, readAt))
+
+    fun commitFreeReaction(batchIds: List<String>, contents: List<MessageContent>, reactionId: String?, reply: Message) =
+        publishFree(FreeChatStep.Commit(batchIds.toList(), contents.toList(), reactionId, reply))
+
+    fun publishNextFreeReply(reactionId: String, index: Int, message: Message) =
+        publishFree(FreeChatStep.Reply(reactionId, index, message))
+
+    private fun publishFree(step: FreeChatStep) {
+        val snapshot = current.value
+        check(snapshot.status.isReady)
+        val after = step.advance(snapshot.checkpoint, snapshot.openMessages())
+        publish(
+            Write.Free(FreeChatWrite(snapshot.checkpoint, after, step)),
+            snapshot.copy(messages = snapshot.messages.applyEffect(step.effect), checkpoint = after)
+        )
     }
 
     fun retryRead() {
@@ -90,18 +114,21 @@ internal class ChatHistoryRepository(
         wakeWriter.trySend(Unit)
     }
 
-    private fun publish(operation: Write, messages: List<Message>) {
+    private fun publish(operation: Write, state: HistoryState) {
         // Enqueue before notifying observers, which can synchronously publish more messages.
         pending.addLast(operation)
         val status = if (current.value.status == HistoryStatus.WRITE_ERROR) HistoryStatus.WRITE_ERROR else HistoryStatus.SAVING
-        current.value = HistoryState(messages, status)
+        current.value = state.copy(status = status)
         wakeWriter.trySend(Unit)
     }
 
     private fun load() {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val snapshot = try {
-                HistoryState(store.load(initialMessages).toList(), HistoryStatus.SAVED)
+                val loaded = store.load(initialMessages)
+                HistoryState(loaded.messages.toList(), HistoryStatus.SAVED, loaded.checkpoint).also {
+                    validateOpenMessages(it.checkpoint, it.openMessages())
+                }
             } catch (_: IOException) {
                 ensureActive()
                 logger.warning("Could not load JINE history")
@@ -117,8 +144,11 @@ internal class ChatHistoryRepository(
         while (pending.isNotEmpty()) {
             try {
                 when (val operation = pending.first()) {
-                    is Write.Append -> store.append(operation.message)
-                    is Write.MarkRead -> store.markRead(operation.id, operation.readAt)
+                    is Write.Free -> store.writeFree(operation.write)
+                    is Write.Narrative -> when (val effect = operation.effect) {
+                        is HistoryEffect.Append -> store.append(effect.message)
+                        is HistoryEffect.Receipt -> store.markRead(effect.id, effect.readAt)
+                    }
                 }
             } catch (_: IOException) {
                 ensureActive()
@@ -134,5 +164,19 @@ internal class ChatHistoryRepository(
 
     private companion object {
         val logger: Logger = Logger.getLogger(ChatHistoryRepository::class.java.name)
+    }
+}
+
+private fun List<Message>.applyEffect(effect: HistoryEffect): List<Message> = when (effect) {
+    is HistoryEffect.Append -> {
+        check(none { it.id == effect.message.id }) { "Duplicate message ID" }
+        this + effect.message
+    }
+    is HistoryEffect.Receipt -> {
+        val index = indexOfFirst { it.id == effect.id }
+        check(index >= 0) { "Read receipt for a missing message" }
+        val message = this[index]
+        check(message.sender == MessageSender.PCHAN && effect.readAt >= message.sentAt)
+        if (message.isRead) this else toMutableList().apply { set(index, message.copy(readAt = effect.readAt)) }
     }
 }

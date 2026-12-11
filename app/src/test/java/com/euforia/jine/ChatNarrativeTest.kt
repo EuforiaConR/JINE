@@ -142,6 +142,8 @@ class ChatNarrativeTest {
         assertEquals(ChatInputMode.Stickers, replacement.state.inputMode)
         assertEquals(CommunicationState.AVAILABLE, replacement.state.communicationState)
         assertEquals(writes, historyStore.writes)
+        assertTrue(historyStore.freeWrites.isEmpty())
+        assertEquals(0L, historyStore.checkpoint.revision)
     }
 
     @Test

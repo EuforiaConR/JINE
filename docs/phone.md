@@ -8,7 +8,7 @@ El estado guardable separado por destino conserva la posición del historial y e
 
 El escritorio de Debug también ofrece **Debug · Componentes**, debajo de la cuadrícula. Su X y Atrás vuelven al escritorio. La galería y JINE comparten el marco visual y mantienen sus propios controles. [Componentes pixel art](pixel-components.md)
 
-Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestionando los lotes, mensajes, recibos y preguntas narrativas. Una recreación por configuración restaura el destino y su estado visual, y retiene los ViewModels de la Activity. Al relanzar el proceso, JINE recupera el historial confirmado de Room y abre el selector para una nueva sesión de comunicación. [Historial de JINE](chat-history.md)
+Volver a Inicio quita JINE de la composición. El mismo ViewModel sigue gestionando los lotes, mensajes, recibos y preguntas narrativas. Una recreación por configuración restaura el destino y su estado visual, y retiene los ViewModels de la Activity. Al relanzar el proceso, el motor recupera el historial y continúa la comunicación libre desde el último paso confirmado, aunque el teléfono abra en Inicio. [Historial de JINE](chat-history.md)
 
 ## Escritorio, barras y cabecera
 
